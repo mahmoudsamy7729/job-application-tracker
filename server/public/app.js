@@ -11,6 +11,7 @@ import {
 const app = /** @type {HTMLElement} */ (document.getElementById('app'));
 const toastEl = /** @type {HTMLElement} */ (document.getElementById('toast'));
 const serverEl = /** @type {HTMLElement} */ (document.getElementById('server-status'));
+const settingsLink = /** @type {HTMLElement} */ (document.getElementById('settings-link'));
 
 /** Cards on the overview, in the Figma order (withdrawn stays in the filter menu only). */
 const CARD_STATUSES = ['all', 'saved', 'applied', 'assessment', 'interview', 'offer', 'rejected', 'ghosted'];
@@ -103,7 +104,7 @@ async function checkServer() {
   try {
     await api('/api/health');
     serverEl.className = 'server-status ok';
-    serverEl.textContent = `Server running · ${location.host}`;
+    serverEl.replaceChildren('Server running', h('span', { class: 'server-host' }, ` · ${location.host}`));
   } catch {
     serverEl.className = 'server-status down';
     serverEl.textContent = 'Server offline';
@@ -334,6 +335,59 @@ function timelineCard(job) {
         h('div', { class: 'muted small' }, [e.detail, `${formatDate(e.at)}`].filter(Boolean).join(' · '))))))));
 }
 
+// ---------- Search settings ----------
+
+/** @typedef {{ code: string, name: string, geoId: number, selected: boolean }} Country */
+
+async function renderSettings() {
+  /** @type {{ countries: Country[] }} */
+  let data;
+  try {
+    data = await api('/api/settings');
+  } catch {
+    if (!onSettings()) return;
+    app.replaceChildren(backLink(), h('div', { class: 'card empty' }, 'Could not load the settings. Is the server running?'));
+    return;
+  }
+  if (!onSettings()) return; // the person moved on while this was loading
+  document.title = 'Search settings — MY-Tracker';
+
+  const boxes = data.countries.map((c) =>
+    /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', name: 'country', value: c.code, checked: c.selected })));
+  const count = h('span', { class: 'muted small', 'aria-live': 'polite' });
+  const save = /** @type {HTMLButtonElement} */ (h('button', { class: 'btn primary', type: 'submit' }, 'Save'));
+  const updateCount = () => {
+    const n = boxes.filter((b) => b.checked).length;
+    count.textContent = n === 0 ? 'No countries selected: the job search will ask you to pick some.' : `${n} selected`;
+  };
+
+  const form = h('form', { class: 'card-body' },
+    h('h2', null, 'Target countries'),
+    h('p', { class: 'muted' }, 'The job-search skill looks for jobs on LinkedIn in these countries.'),
+    h('div', { class: 'country-grid' }, ...data.countries.map((c, i) => h('label', { class: 'country' }, boxes[i], c.name))),
+    h('div', { class: 'form-foot' }, count, save));
+  form.addEventListener('change', updateCount);
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    save.disabled = true;
+    try {
+      const countries = boxes.filter((b) => b.checked).map((b) => b.value);
+      await api('/api/settings', { method: 'PUT', body: JSON.stringify({ countries }) });
+      toast('Search settings saved');
+    } catch (e) {
+      toast(`Could not save: ${/** @type {Error} */ (e).message}`);
+    } finally {
+      save.disabled = false;
+    }
+  });
+  updateCount();
+
+  app.replaceChildren(backLink(),
+    h('div', { class: 'title-block' },
+      h('div', null, h('h1', null, 'Search settings'), h('p', { class: 'subtitle' }, 'Where the job search looks for jobs'))),
+    h('section', { class: 'card' }, form));
+}
+
 /** @param {string} tone */
 function toneClass(tone) {
   return STATUS_ORDER.includes(/** @type {any} */ (tone)) ? `s-${tone}` : `t-${tone}`;
@@ -346,14 +400,22 @@ function onJobPage(id) {
   return location.hash === `#/job/${id}`;
 }
 
+function onSettings() {
+  return location.hash === '#/settings';
+}
+
 function onOverview() {
-  return !/^#\/job\/\d+$/.test(location.hash);
+  return !/^#\/job\/\d+$/.test(location.hash) && !onSettings();
 }
 
 async function route() {
   const m = /^#\/job\/(\d+)$/.exec(location.hash);
+  if (onSettings()) settingsLink.setAttribute('aria-current', 'page');
+  else settingsLink.removeAttribute('aria-current');
   if (m) {
     await renderDetail(Number(m[1]));
+  } else if (onSettings()) {
+    await renderSettings();
   } else {
     try {
       await loadJobs();
