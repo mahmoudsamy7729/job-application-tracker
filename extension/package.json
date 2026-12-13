@@ -1,0 +1,11 @@
+{
+  "name": "my-tracker-extension",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "test": "node --test \"test/**/*.test.js\""
+  },
+  "devDependencies": {
+    "jsdom": "^31.2.0"
+  }
+}
