@@ -146,3 +146,17 @@ test('base CV round-trip', () => {
   repo.setBaseCv('# Me');
   assert.equal(repo.getBaseCv(), '# Me');
 });
+
+test('list and get include the latest event', () => {
+  const { repo, advance } = setup();
+  const { job } = repo.upsert(acme);
+  assert.equal(repo.list()[0].lastEvent, null);
+  repo.addEvent(job.id, 'note', 'hi');
+  repo.updateStatus(job.id, 'interview'); // same timestamp as the note: the later row wins
+  const last = repo.list()[0].lastEvent;
+  assert.equal(last?.type, 'status_change');
+  assert.equal(last?.text, 'applied → interview');
+  advance(1);
+  repo.addEvent(job.id, 'email', 'Interview invite');
+  assert.deepEqual(repo.get(job.id)?.lastEvent, { at: '2026-12-02T10:00:00.000Z', type: 'email', text: 'Interview invite' });
+});

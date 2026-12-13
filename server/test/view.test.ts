@@ -1,0 +1,98 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  STATUS_ORDER, statusLabel, countByStatus, filterJobs, sortJobs, relativeTime, formatDate, eventSummary, lastUpdate, timeline,
+} from '../public/view.js';
+
+type J = Parameters<typeof countByStatus>[0][number];
+let n = 0;
+function job(over: Partial<J> = {}): J {
+  n++;
+  return {
+    id: n, title: `Engineer ${n}`, company: 'Acme', url: `https://x.test/${n}`, description: '', source: null, location: null,
+    status: 'applied', displayStatus: 'applied', createdAt: '2026-12-01T12:00:00.000Z', appliedAt: '2026-12-01T12:00:00.000Z',
+    updatedAt: '2026-12-01T12:00:00.000Z', lastActivityAt: '2026-12-01T12:00:00.000Z', lastEvent: null, hasCv: false, ...over,
+  };
+}
+
+test('statuses are listed in pipeline order with labels', () => {
+  assert.deepEqual(STATUS_ORDER, ['saved', 'applied', 'assessment', 'interview', 'offer', 'rejected', 'withdrawn', 'ghosted']);
+  assert.equal(statusLabel('interview'), 'Interview');
+  assert.equal(statusLabel('ghosted'), 'Ghosted');
+});
+
+test('counts use the displayed status, so ghosted jobs are not counted as applied', () => {
+  const jobs = [job(), job({ displayStatus: 'ghosted' }), job({ status: 'saved', displayStatus: 'saved' })];
+  const c = countByStatus(jobs);
+  assert.equal(c.all, 3);
+  assert.equal(c.applied, 1);
+  assert.equal(c.ghosted, 1);
+  assert.equal(c.saved, 1);
+  assert.equal(c.offer, 0);
+});
+
+test('filter by status and by case-insensitive search over title, company, location and description', () => {
+  const a = job({ title: 'Backend Engineer', company: 'Acme' });
+  const b = job({ title: 'Analyst', company: 'Globex', description: 'SQL dashboards', displayStatus: 'ghosted' });
+  const c = job({ title: 'Dev', company: 'Initech', location: 'Berlin, Germany' });
+  assert.deepEqual(filterJobs([a, b, c], { status: 'ghosted', search: '' }), [b]);
+  assert.deepEqual(filterJobs([a, b, c], { status: 'all', search: 'DASHBOARD' }), [b]);
+  assert.deepEqual(filterJobs([a, b, c], { status: 'all', search: 'globex' }), [b]);
+  assert.deepEqual(filterJobs([a, b, c], { status: 'all', search: 'berlin' }), [c]);
+  assert.deepEqual(filterJobs([a, b, c], { status: 'applied', search: '  ' }), [a, c]);
+});
+
+test('sort newest, oldest, and by last update without changing the input', () => {
+  const a = job({ createdAt: '2026-12-01T00:00:00Z', lastActivityAt: '2026-12-09T00:00:00Z' });
+  const b = job({ createdAt: '2026-12-03T00:00:00Z', lastActivityAt: '2026-12-03T00:00:00Z' });
+  const c = job({ createdAt: '2026-12-02T00:00:00Z', lastActivityAt: '2026-12-05T00:00:00Z' });
+  const input = [a, b, c];
+  assert.deepEqual(sortJobs(input, 'newest'), [b, c, a]);
+  assert.deepEqual(sortJobs(input, 'oldest'), [a, c, b]);
+  assert.deepEqual(sortJobs(input, 'updated'), [a, c, b]);
+  assert.deepEqual(input, [a, b, c]);
+});
+
+test('relative time', () => {
+  const now = new Date('2026-12-13T12:00:00Z');
+  const ago = (ms: number) => new Date(now.getTime() - ms).toISOString();
+  const MIN = 60_000, H = 60 * MIN, D = 24 * H;
+  assert.equal(relativeTime(ago(20_000), now), 'just now');
+  assert.equal(relativeTime(ago(5 * MIN), now), '5 min ago');
+  assert.equal(relativeTime(ago(1 * H), now), '1 hour ago');
+  assert.equal(relativeTime(ago(3 * H), now), '3 hours ago');
+  assert.equal(relativeTime(ago(30 * H), now), 'yesterday');
+  assert.equal(relativeTime(ago(4 * D), now), '4 days ago');
+  assert.equal(relativeTime('2026-10-06T12:00:00Z', now), '6 Oct 2026');
+  assert.equal(formatDate('2026-12-06T12:00:00Z'), '6 Dec 2026');
+});
+
+test('event summaries', () => {
+  const at = '2026-12-01T00:00:00Z';
+  assert.deepEqual(eventSummary({ at, type: 'status_change', text: 'applied → interview' }),
+    { title: 'Moved to Interview', detail: 'Applied → Interview', tone: 'interview' });
+  assert.deepEqual(eventSummary({ at, type: 'status_change', text: 'applied → interview: Tue 2pm' }),
+    { title: 'Moved to Interview', detail: 'Tue 2pm', tone: 'interview' });
+  assert.deepEqual(eventSummary({ at, type: 'note', text: 'Called Sara' }), { title: 'Note', detail: 'Called Sara', tone: 'note' });
+  assert.deepEqual(eventSummary({ at, type: 'email', text: 'Interview invite' }), { title: 'Interview invite', detail: 'From email', tone: 'email' });
+  assert.deepEqual(eventSummary({ at, type: 'cv', text: '1-acme-dev.pdf' }), { title: 'Tailored CV saved', detail: '1-acme-dev.pdf', tone: 'cv' });
+});
+
+test('last update falls back to how the job was added', () => {
+  assert.equal(lastUpdate(job({ status: 'saved', displayStatus: 'saved', appliedAt: null })).text, 'Saved for later');
+  assert.equal(lastUpdate(job()).text, 'Applied');
+  assert.equal(lastUpdate(job({ lastEvent: { at: '2026-12-02T00:00:00Z', type: 'note', text: 'Ping HR' } })).text, 'Note: Ping HR');
+  assert.equal(lastUpdate(job({ lastEvent: { at: '2026-12-02T00:00:00Z', type: 'email', text: 'Invite' } })).text, 'Invite');
+});
+
+test('timeline is newest first and ends with how the job was added', () => {
+  const j = { ...job({ source: 'linkedin', status: 'interview', displayStatus: 'interview' }), events: [
+    { id: 1, jobId: 1, at: '2026-12-02T00:00:00Z', type: 'note' as const, text: 'a' },
+    { id: 2, jobId: 1, at: '2026-12-03T00:00:00Z', type: 'status_change' as const, text: 'applied → interview' },
+  ] };
+  const t = timeline(j);
+  assert.deepEqual(t.map((e) => e.title), ['Moved to Interview', 'Note', 'Added as applied']);
+  assert.equal(t[2].detail, 'From linkedin');
+  const saved = { ...job({ status: 'saved', displayStatus: 'saved', appliedAt: null }), events: [] };
+  assert.equal(timeline(saved)[0].title, 'Saved for later');
+});

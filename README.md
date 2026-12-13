@@ -36,7 +36,10 @@ Everything stays on your computer: `data/tracker.db` (jobs), `cvs/` (tailored CV
   *"Tailor my CV for the Acme job"*. It gives you a PDF in `cvs/`. Apply with it, then save the page
   again with *Applied already* (or tell Claude *"I applied to the Acme job"*).
 - **Catch up on replies:** *"Check my emails from the last week and update my jobs."*
-- **See where you stand:** *"Which jobs are in interview?"*, *"Which applications ghosted me?"*
+- **Dashboard:** open <http://127.0.0.1:4177/> — counts per status, every job with search and filters,
+  and a page per job where you can change the status, add notes, open the tailored CV and see the timeline.
+  It only works on this computer.
+- **Ask Claude where you stand:** *"Which jobs are in interview?"*, *"Which applications ghosted me?"*
   (no news for 21+ days).
 
 The first time, give Claude your CV: *"Here's my CV, save it as my base CV"* (paste the text or attach it).

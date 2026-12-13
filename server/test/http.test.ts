@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tailoredCvPath } from '../src/cv.ts';
 import { createApp } from '../src/http.ts';
 import { openDb } from '../src/db.ts';
 import { createJobsRepo } from '../src/jobs.ts';
@@ -10,13 +13,16 @@ import { createJobsRepo } from '../src/jobs.ts';
 const EXT = 'chrome-extension://abcdefghijklmnop';
 const job = { title: 'Backend Engineer', company: 'Acme', url: 'https://www.linkedin.com/jobs/view/123/', description: 'Go backend role' };
 
-async function withServer(fn: (base: string, repo: ReturnType<typeof createJobsRepo>) => Promise<void>) {
+async function withServer(
+  fn: (base: string, repo: ReturnType<typeof createJobsRepo>, cvDir: string) => Promise<void>, cvPrefix = 'my-tracker-cv-',
+) {
   const repo = createJobsRepo(openDb(':memory:'));
-  const server = createApp({ repo, cvDir: tmpdir() }).listen(0, '127.0.0.1');
+  const cvDir = mkdtempSync(join(tmpdir(), cvPrefix));
+  const server = createApp({ repo, cvDir }).listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
   const { port } = server.address() as AddressInfo;
   try {
-    await fn(`http://127.0.0.1:${port}`, repo);
+    await fn(`http://127.0.0.1:${port}`, repo, cvDir);
   } finally {
     server.close();
   }
@@ -90,3 +96,111 @@ test('GET /api/jobs filters', () => withServer(async (base) => {
   const jobs = await res.json();
   assert.deepEqual(jobs.map((j: { company: string }) => j.company), ['Acme']);
 }));
+
+const sendJson = (url: string, body: unknown, origin?: string) =>
+  fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...(origin ? { origin } : {}) }, body: JSON.stringify(body) });
+
+function writeCv(cvDir: string, j: { id: number; company: string; title: string }) {
+  const pdf = tailoredCvPath(cvDir, j).replace(/\.md$/, '.pdf');
+  writeFileSync(pdf, '%PDF-1.4 test');
+}
+
+test('GET /api/jobs/:id returns the job with its timeline and CV flag', () => withServer(async (base, repo) => {
+  const { job: j } = repo.upsert(job);
+  repo.addEvent(j.id, 'note', 'Recruiter called');
+  const res = await fetch(`${base}/api/jobs/${j.id}`);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.title, 'Backend Engineer');
+  assert.deepEqual(body.events.map((e: { text: string }) => e.text), ['Recruiter called']);
+  assert.equal(body.hasCv, false);
+}));
+
+test('unknown or malformed ids are 404 on every job route', () => withServer(async (base) => {
+  for (const id of ['999', 'abc', '1.5']) {
+    assert.equal((await fetch(`${base}/api/jobs/${id}`)).status, 404, `GET ${id}`);
+    assert.equal((await sendJson(`${base}/api/jobs/${id}/status`, { status: 'offer' })).status, 404, `status ${id}`);
+    assert.equal((await sendJson(`${base}/api/jobs/${id}/notes`, { text: 'x' })).status, 404, `notes ${id}`);
+    assert.equal((await fetch(`${base}/api/jobs/${id}/cv`)).status, 404, `cv ${id}`);
+  }
+}));
+
+test('POST /api/jobs/:id/status changes the status and logs it', () => withServer(async (base, repo) => {
+  const { job: j } = repo.upsert(job);
+  const res = await sendJson(`${base}/api/jobs/${j.id}/status`, { status: 'interview', note: 'Tue 2pm' });
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).status, 'interview');
+  assert.equal(repo.get(j.id)?.lastEvent?.text, 'applied → interview: Tue 2pm');
+  const bad = await sendJson(`${base}/api/jobs/${j.id}/status`, { status: 'ghosted' });
+  assert.equal(bad.status, 400);
+  assert.equal(repo.get(j.id)?.status, 'interview');
+}));
+
+test('POST /api/jobs/:id/notes adds a note; blank notes are refused', () => withServer(async (base, repo) => {
+  const { job: j } = repo.upsert(job);
+  const res = await sendJson(`${base}/api/jobs/${j.id}/notes`, { text: '  Salary 5k  ' });
+  assert.equal(res.status, 201);
+  const ev = await res.json();
+  assert.equal(ev.type, 'note');
+  assert.equal(ev.text, 'Salary 5k');
+  assert.equal((await sendJson(`${base}/api/jobs/${j.id}/notes`, { text: '   ' })).status, 400);
+  assert.equal((await sendJson(`${base}/api/jobs/${j.id}/notes`, { text: 42 })).status, 400);
+  assert.equal(repo.get(j.id)?.events.length, 1);
+}));
+
+test('GET /api/jobs/:id/cv serves only that job\'s tailored PDF', () => withServer(async (base, repo, cvDir) => {
+  const { job: j } = repo.upsert(job);
+  assert.equal((await fetch(`${base}/api/jobs/${j.id}/cv`)).status, 404);
+  writeCv(cvDir, j);
+  const res = await fetch(`${base}/api/jobs/${j.id}/cv`);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'application/pdf');
+  assert.equal(await res.text(), '%PDF-1.4 test');
+  const list = await (await fetch(`${base}/api/jobs`)).json();
+  assert.equal(list[0].hasCv, true);
+  assert.equal((await (await fetch(`${base}/api/jobs/${j.id}`)).json()).hasCv, true);
+}));
+
+test('the dashboard\'s own origin may write; other sites may not', () => withServer(async (base, repo) => {
+  const { job: j } = repo.upsert(job);
+  const own = await sendJson(`${base}/api/jobs/${j.id}/status`, { status: 'offer' }, base);
+  assert.equal(own.status, 200);
+  const evil = await sendJson(`${base}/api/jobs/${j.id}/status`, { status: 'rejected' }, 'https://evil.example');
+  assert.equal(evil.status, 403);
+  const evilNote = await sendJson(`${base}/api/jobs/${j.id}/notes`, { text: 'x' }, 'http://127.0.0.1:1');
+  assert.equal(evilNote.status, 403);
+  assert.equal(repo.get(j.id)?.status, 'offer');
+  assert.equal(repo.get(j.id)?.events.length, 1);
+}));
+
+test('the dashboard page is served with a strict Content-Security-Policy', () => withServer(async (base) => {
+  const res = await fetch(`${base}/`);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type') ?? '', /text\/html/);
+  const csp = res.headers.get('content-security-policy') ?? '';
+  assert.match(csp, /default-src 'self'/);
+  assert.match(csp, /script-src 'self'/);
+  assert.match(csp, /frame-ancestors 'none'/);
+  assert.match(await res.text(), /<title>MY-Tracker<\/title>/);
+  const js = await fetch(`${base}/view.js`);
+  assert.equal(js.status, 200);
+  assert.match(js.headers.get('content-type') ?? '', /javascript/);
+}));
+
+test('the CV stays linked after a re-save changes the title', () => withServer(async (base, repo, cvDir) => {
+  const { job: j } = repo.upsert({ ...job, applied: false });
+  writeCv(cvDir, j);
+  repo.upsert({ ...job, title: 'Senior Backend Engineer', applied: true }); // the "applied" re-save scraped a new title
+  const list = await (await fetch(`${base}/api/jobs`)).json();
+  assert.equal(list[0].hasCv, true);
+  const res = await fetch(`${base}/api/jobs/${j.id}/cv`);
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), '%PDF-1.4 test');
+}));
+
+test('the CV is served when the install folder has a dot folder in its path', () => withServer(async (base, repo, cvDir) => {
+  const { job: j } = repo.upsert(job);
+  writeCv(cvDir, j);
+  const res = await fetch(`${base}/api/jobs/${j.id}/cv`);
+  assert.equal(res.status, 200);
+}, '.my-tracker-cv-'));

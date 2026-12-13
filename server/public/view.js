@@ -1,0 +1,146 @@
+// Page logic with no DOM: filtering, sorting, counting and wording. Unit-tested in test/view.test.ts.
+
+/** @typedef {'saved'|'applied'|'assessment'|'interview'|'offer'|'rejected'|'withdrawn'} Status */
+/** @typedef {Status | 'ghosted'} DisplayStatus */
+/** @typedef {'status_change'|'note'|'email'|'cv'} EventType */
+/** @typedef {{ at: string, type: EventType, text: string }} EventLike */
+/** @typedef {{ id: number, jobId: number } & EventLike} JobEvent */
+/**
+ * @typedef {{
+ *   id: number, title: string, company: string, url: string, description: string,
+ *   source: string | null, location: string | null, status: Status, displayStatus: DisplayStatus,
+ *   createdAt: string, appliedAt: string | null, updatedAt: string, lastActivityAt: string,
+ *   lastEvent: EventLike | null, hasCv: boolean
+ * }} Job
+ */
+/** @typedef {{ title: string, detail: string, tone: string }} Summary */
+
+/** @type {DisplayStatus[]} */
+export const STATUS_ORDER = ['saved', 'applied', 'assessment', 'interview', 'offer', 'rejected', 'withdrawn', 'ghosted'];
+
+/** Statuses a person can pick (ghosted is computed, never chosen). */
+/** @type {Status[]} */
+export const PICKABLE = ['saved', 'applied', 'assessment', 'interview', 'offer', 'rejected', 'withdrawn'];
+
+/** @param {string} s */
+export function statusLabel(s) {
+  return s ? s[0].toUpperCase() + s.slice(1) : '';
+}
+
+/**
+ * @param {Job[]} jobs
+ * @returns {Record<DisplayStatus | 'all', number>}
+ */
+export function countByStatus(jobs) {
+  /** @type {Record<string, number>} */
+  const counts = { all: jobs.length };
+  for (const s of STATUS_ORDER) counts[s] = 0;
+  for (const j of jobs) counts[j.displayStatus] = (counts[j.displayStatus] ?? 0) + 1;
+  return /** @type {Record<DisplayStatus | 'all', number>} */ (counts);
+}
+
+/**
+ * @template {Job} T
+ * @param {T[]} jobs
+ * @param {{ status: DisplayStatus | 'all', search: string }} f
+ * @returns {T[]}
+ */
+export function filterJobs(jobs, f) {
+  const q = f.search.trim().toLowerCase();
+  return jobs.filter((j) =>
+    (f.status === 'all' || j.displayStatus === f.status) &&
+    (!q || [j.title, j.company, j.location ?? '', j.description].join('\n').toLowerCase().includes(q)));
+}
+
+/**
+ * @template {Job} T
+ * @param {T[]} jobs
+ * @param {'newest' | 'oldest' | 'updated'} mode
+ * @returns {T[]}
+ */
+export function sortJobs(jobs, mode) {
+  /** @type {(j: Job) => string} */
+  const key = mode === 'updated' ? (j) => j.lastActivityAt : (j) => j.createdAt;
+  const dir = mode === 'oldest' ? 1 : -1;
+  return [...jobs].sort((a, b) => (key(a) < key(b) ? -dir : key(a) > key(b) ? dir : b.id - a.id));
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** @param {string} iso */
+export function formatDate(iso) {
+  const d = new Date(iso);
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+/**
+ * @param {string} iso
+ * @param {Date} [now]
+ */
+export function relativeTime(iso, now = new Date()) {
+  const diff = now.getTime() - new Date(iso).getTime();
+  const min = Math.floor(diff / 60_000);
+  if (min < 1) return 'just now';
+  if (min < 60) return `${min} min ago`;
+  const hours = Math.floor(min / 60);
+  if (hours < 24) return `${hours} ${hours === 1 ? 'hour' : 'hours'} ago`;
+  if (hours < 48) return 'yesterday';
+  const days = Math.floor(hours / 24);
+  if (days <= 30) return `${days} days ago`;
+  return formatDate(iso);
+}
+
+/**
+ * @param {EventLike} e
+ * @returns {Summary}
+ */
+export function eventSummary(e) {
+  switch (e.type) {
+    case 'status_change': {
+      const m = /^(\w+) → (\w+)(?:: ([\s\S]*))?$/.exec(e.text);
+      if (!m) return { title: 'Status changed', detail: e.text, tone: 'status' };
+      const [, from, to, note] = m;
+      return { title: `Moved to ${statusLabel(to)}`, detail: note || `${statusLabel(from)} → ${statusLabel(to)}`, tone: to };
+    }
+    case 'note':
+      return { title: 'Note', detail: e.text, tone: 'note' };
+    case 'email':
+      return { title: e.text, detail: 'From email', tone: 'email' };
+    case 'cv':
+      return { title: 'Tailored CV saved', detail: e.text, tone: 'cv' };
+    default:
+      return { title: e.text, detail: '', tone: 'note' };
+  }
+}
+
+/**
+ * The "Last update" column.
+ * @param {Job} j
+ * @returns {{ text: string, at: string }}
+ */
+export function lastUpdate(j) {
+  if (j.lastEvent) {
+    const s = eventSummary(j.lastEvent);
+    return { text: j.lastEvent.type === 'note' ? `Note: ${s.detail}` : s.title, at: j.lastEvent.at };
+  }
+  return { text: j.status === 'saved' ? 'Saved for later' : 'Applied', at: j.lastActivityAt };
+}
+
+/**
+ * Newest first, ending with how the job was added (that is not stored as an event).
+ * @param {Job & { events: JobEvent[] }} j
+ * @returns {(Summary & { at: string })[]}
+ */
+export function timeline(j) {
+  const items = [...j.events]
+    .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : b.id - a.id))
+    .map((e) => ({ ...eventSummary(e), at: e.at }));
+  const addedApplied = j.appliedAt !== null && j.appliedAt === j.createdAt;
+  items.push({
+    title: addedApplied ? 'Added as applied' : 'Saved for later',
+    detail: j.source ? `From ${j.source}` : '',
+    tone: addedApplied ? 'applied' : 'saved',
+    at: j.createdAt,
+  });
+  return items;
+}

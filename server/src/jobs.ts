@@ -27,6 +27,8 @@ export type Job = {
   appliedAt: string | null;
   updatedAt: string;
   lastActivityAt: string;
+  /** the most recent timeline event, or null when there is none */
+  lastEvent: { at: string; type: EventType; text: string } | null;
 };
 
 export type EventType = 'status_change' | 'note' | 'email' | 'cv';
@@ -49,13 +51,14 @@ export type JobsRepo = {
 type JobRow = {
   id: number; title: string; company: string; url: string; description: string; source: string | null;
   location: string | null; status: Status; created_at: string; applied_at: string | null; updated_at: string;
-  last_event_at: string | null;
+  last_event_at: string | null; last_event_type: EventType | null; last_event_text: string | null;
 };
 type EventRow = { id: number; job_id: number; at: string; type: EventType; text: string };
 
 const SELECT_JOB = `
-  SELECT j.*, (SELECT MAX(at) FROM events e WHERE e.job_id = j.id) AS last_event_at
-  FROM jobs j`;
+  SELECT j.*, le.at AS last_event_at, le.type AS last_event_type, le.text AS last_event_text
+  FROM jobs j
+  LEFT JOIN events le ON le.id = (SELECT e.id FROM events e WHERE e.job_id = j.id ORDER BY e.at DESC, e.id DESC LIMIT 1)`;
 
 export function createJobsRepo(db: DatabaseSync, clock: () => Date = () => new Date()): JobsRepo {
   const nowIso = () => clock().toISOString();
@@ -77,6 +80,9 @@ export function createJobsRepo(db: DatabaseSync, clock: () => Date = () => new D
       appliedAt: row.applied_at,
       updatedAt: row.updated_at,
       lastActivityAt: last,
+      lastEvent: row.last_event_at
+        ? { at: row.last_event_at, type: row.last_event_type!, text: row.last_event_text! }
+        : null,
     };
   }
 
