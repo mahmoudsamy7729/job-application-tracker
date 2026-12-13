@@ -8,6 +8,6 @@ const port = Number(process.env.PORT) || 4177;
 const repo = createJobsRepo(openDb(join(root, 'data', 'tracker.db')));
 const cvDir = join(root, 'cvs');
 
-createApp({ repo, cvDir }).listen(port, '127.0.0.1', () => {
+createApp({ repo, cvDir, dataDir: join(root, 'data') }).listen(port, '127.0.0.1', () => {
   console.log(`MY-Tracker listening on http://127.0.0.1:${port} (MCP at /mcp)`);
 });

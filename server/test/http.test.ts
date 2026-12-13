@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tailoredCvPath } from '../src/cv.ts';
 import { createApp } from '../src/http.ts';
@@ -14,15 +14,16 @@ const EXT = 'chrome-extension://abcdefghijklmnop';
 const job = { title: 'Backend Engineer', company: 'Acme', url: 'https://www.linkedin.com/jobs/view/123/', description: 'Go backend role' };
 
 async function withServer(
-  fn: (base: string, repo: ReturnType<typeof createJobsRepo>, cvDir: string) => Promise<void>, cvPrefix = 'my-tracker-cv-',
+  fn: (base: string, repo: ReturnType<typeof createJobsRepo>, cvDir: string, dataDir: string) => Promise<void>, cvPrefix = 'my-tracker-cv-',
 ) {
   const repo = createJobsRepo(openDb(':memory:'));
   const cvDir = mkdtempSync(join(tmpdir(), cvPrefix));
-  const server = createApp({ repo, cvDir }).listen(0, '127.0.0.1');
+  const dataDir = join(mkdtempSync(join(tmpdir(), 'my-tracker-data-')), 'data');
+  const server = createApp({ repo, cvDir, dataDir }).listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
   const { port } = server.address() as AddressInfo;
   try {
-    await fn(`http://127.0.0.1:${port}`, repo, cvDir);
+    await fn(`http://127.0.0.1:${port}`, repo, cvDir, dataDir);
   } finally {
     server.close();
   }
@@ -212,13 +213,13 @@ const putSettings = (base: string, body: unknown, origin?: string) =>
     body: JSON.stringify(body),
   });
 
-test('GET /api/settings lists every country with the defaults selected', () => withServer(async (base) => {
+test('GET /api/settings lists every country, none selected on a fresh install', () => withServer(async (base) => {
   const res = await fetch(`${base}/api/settings`);
   assert.equal(res.status, 200);
   const { countries } = await res.json();
   assert.equal(countries.length, 26);
-  assert.deepEqual(countries.filter((c: { selected: boolean }) => c.selected).map((c: { code: string }) => c.code), ['NL', 'IE', 'CA']);
-  assert.deepEqual(countries[0], { code: 'NL', name: 'Netherlands', geoId: 102890719, selected: true });
+  assert.deepEqual(countries.filter((c: { selected: boolean }) => c.selected).map((c: { code: string }) => c.code), []);
+  assert.deepEqual(countries[0], { code: 'NL', name: 'Netherlands', geoId: 102890719, selected: false });
 }));
 
 test('PUT /api/settings changes the selection', () => withServer(async (base, repo) => {
@@ -235,11 +236,146 @@ test('PUT /api/settings rejects bad input', () => withServer(async (base, repo) 
     assert.equal(res.status, 400, JSON.stringify(body));
     assert.equal(typeof (await res.json()).error, 'string');
   }
-  assert.deepEqual(repo.getTargetCountries(), ['NL', 'IE', 'CA']);
+  assert.deepEqual(repo.getTargetCountries(), []);
 }));
 
 test('PUT /api/settings from another site is refused', () => withServer(async (base, repo) => {
   const res = await putSettings(base, { countries: ['DE'] }, 'https://evil.example');
   assert.equal(res.status, 403);
-  assert.deepEqual(repo.getTargetCountries(), ['NL', 'IE', 'CA']);
+  assert.deepEqual(repo.getTargetCountries(), []);
+}));
+
+const send = (base: string, method: string, path: string, body?: unknown, origin?: string) =>
+  fetch(`${base}${path}`, {
+    method,
+    headers: { 'content-type': 'application/json', origin: origin ?? base },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+const putPdf = (base: string, body: Buffer | string, type = 'application/pdf', origin?: string) =>
+  fetch(`${base}/api/cv`, { method: 'PUT', headers: { 'content-type': type, origin: origin ?? base }, body: typeof body === 'string' ? body : new Uint8Array(body) });
+const PDF = Buffer.from('%PDF-1.7\n1 0 obj << >> endobj\n%%EOF\n');
+
+test('GET /api/setup on a fresh install', () => withServer(async (base) => {
+  const res = await fetch(`${base}/api/setup`);
+  assert.equal(res.status, 200);
+  const s = await res.json();
+  assert.equal(s.setupDone, false);
+  assert.deepEqual(s.cv, { pdf: false, pdfAt: null, text: false, textAt: null });
+  assert.deepEqual(s.countries, []);
+  assert.deepEqual(s.profile.titles, []);
+  assert.deepEqual(s.seen, { claude: null, extension: null, gmail: null, gmailConfirmed: false });
+}));
+
+test('PUT /api/setup marks setup done and records the Gmail tick', () => withServer(async (base, repo) => {
+  let res = await send(base, 'PUT', '/api/setup', { gmailConfirmed: true });
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).seen.gmailConfirmed, true);
+  res = await send(base, 'PUT', '/api/setup', { done: true });
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).setupDone, true);
+  for (const body of [{}, { done: false }, { gmailConfirmed: 'yes' }, null]) {
+    res = await send(base, 'PUT', '/api/setup', body);
+    assert.equal(res.status, 400, JSON.stringify(body));
+    assert.equal(typeof (await res.json()).error, 'string');
+  }
+  assert.equal(repo.getSetupState().seen.gmailConfirmed, true);
+}));
+
+test('PUT /api/profile saves and validates', () => withServer(async (base, repo) => {
+  let res = await send(base, 'PUT', '/api/profile', { titles: ['AI Engineer'], needsSponsorship: true });
+  assert.equal(res.status, 200);
+  const { profile } = await res.json();
+  assert.deepEqual(profile.titles, ['AI Engineer']);
+  assert.equal(profile.needsSponsorship, true);
+  assert.equal(profile.filledBy, 'user');
+  res = await send(base, 'PUT', '/api/profile', { titles: [] });
+  assert.equal(res.status, 400);
+  assert.equal(typeof (await res.json()).error, 'string');
+  assert.deepEqual(repo.getProfile().titles, ['AI Engineer']);
+}));
+
+test('DELETE /api/profile/fill keeps the sponsorship answer', () => withServer(async (base, repo) => {
+  repo.setProfile({ titles: ['AI Engineer'], skills: ['Python'], needsSponsorship: false }, 'claude');
+  const res = await send(base, 'DELETE', '/api/profile/fill');
+  assert.equal(res.status, 200);
+  const { profile } = await res.json();
+  assert.deepEqual(profile.titles, []);
+  assert.deepEqual(profile.skills, []);
+  assert.equal(profile.needsSponsorship, false);
+}));
+
+test('PUT /api/cv stores a PDF', () => withServer(async (base, _repo, _cv, dataDir) => {
+  const res = await putPdf(base, PDF);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.ok, true);
+  assert.equal(typeof body.pdfAt, 'string');
+  assert.deepEqual(readFileSync(join(dataDir, 'base-cv.pdf')), PDF);
+  const setup = await (await fetch(`${base}/api/setup`)).json();
+  assert.equal(setup.cv.pdf, true);
+  assert.equal(setup.cv.pdfAt, body.pdfAt);
+  const got = await fetch(`${base}/api/cv`);
+  assert.equal(got.status, 200);
+  assert.equal(got.headers.get('content-type'), 'application/pdf');
+  assert.deepEqual(Buffer.from(await got.arrayBuffer()), PDF);
+}));
+
+test('PUT /api/cv refuses non-PDFs and big files', () => withServer(async (base, repo, _cv, dataDir) => {
+  const big = Buffer.alloc(5 * 1024 * 1024 + 1, 0x20);
+  PDF.copy(big);
+  const cases: [Buffer | string, string, number][] = [
+    ['%PDF-1.7 but text', 'text/plain', 400],
+    ['hello', 'application/pdf', 400],
+    [big, 'application/pdf', 413],
+  ];
+  for (const [body, type, status] of cases) {
+    const res = await putPdf(base, body, type);
+    assert.equal(res.status, status, `${type} ${body.length}`);
+    assert.equal(typeof (await res.json()).error, 'string');
+  }
+  assert.equal(existsSync(join(dataDir, 'base-cv.pdf')), false);
+  assert.equal(repo.getSetupState().cvPdfAt, null);
+}));
+
+test('PUT /api/cv from another site is refused', () => withServer(async (base, _repo, _cv, dataDir) => {
+  const res = await putPdf(base, PDF, 'application/pdf', 'https://evil.example');
+  assert.equal(res.status, 403);
+  assert.equal(existsSync(join(dataDir, 'base-cv.pdf')), false);
+}));
+
+test('GET /api/cv without an upload is 404 JSON', () => withServer(async (base) => {
+  const res = await fetch(`${base}/api/cv`);
+  assert.equal(res.status, 404);
+  assert.equal(typeof (await res.json()).error, 'string');
+}));
+
+test('CV text can be read and edited', () => withServer(async (base, repo) => {
+  assert.deepEqual(await (await fetch(`${base}/api/cv/text`)).json(), { markdown: null });
+  let res = await send(base, 'PUT', '/api/cv/text', { markdown: '# Me' });
+  assert.equal(res.status, 200);
+  assert.equal(repo.getBaseCv(), '# Me');
+  assert.deepEqual(await (await fetch(`${base}/api/cv/text`)).json(), { markdown: '# Me' });
+  for (const body of [{ markdown: '' }, { markdown: '   ' }, { markdown: 3 }, {}]) {
+    res = await send(base, 'PUT', '/api/cv/text', body);
+    assert.equal(res.status, 400, JSON.stringify(body));
+  }
+  assert.equal(repo.getBaseCv(), '# Me');
+}));
+
+test('requests from the extension and Claude are recorded', () => withServer(async (base, repo) => {
+  assert.equal(repo.getSetupState().seen.extension, null);
+  await post(base, job);
+  assert.notEqual(repo.getSetupState().seen.extension, null);
+  assert.equal(repo.getSetupState().seen.claude, null);
+  await fetch(`${base}/mcp`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '1' } } }),
+  });
+  assert.notEqual(repo.getSetupState().seen.claude, null);
+}));
+
+test('a dashboard visit is not recorded as the extension', () => withServer(async (base, repo) => {
+  await fetch(`${base}/api/jobs`, { headers: { origin: base } });
+  assert.equal(repo.getSetupState().seen.extension, null);
 }));

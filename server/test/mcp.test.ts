@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
+import { mkdtempSync } from 'node:fs';
+import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createApp } from '../src/http.ts';
@@ -12,7 +14,7 @@ type ToolResult = { content: { type: string; text: string }[]; isError?: boolean
 
 async function withClient(fn: (client: Client, repo: ReturnType<typeof createJobsRepo>) => Promise<void>) {
   const repo = createJobsRepo(openDb(':memory:'));
-  const server = createApp({ repo, cvDir: tmpdir() }).listen(0, '127.0.0.1');
+  const server = createApp({ repo, cvDir: tmpdir(), dataDir: join(mkdtempSync(join(tmpdir(), 'my-tracker-data-')), 'data') }).listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
   const { port } = server.address() as AddressInfo;
   const client = new Client({ name: 'test', version: '1.0.0' });
