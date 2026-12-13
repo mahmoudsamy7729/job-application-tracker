@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { displayStatus, type DisplayStatus, type Status } from './status.ts';
 import { normalizeUrl } from './url.ts';
+import { COUNTRIES, DEFAULT_COUNTRIES, knownCodes } from './countries.ts';
 
 export type JobInput = {
   title: string;
@@ -42,10 +43,16 @@ export type JobsRepo = {
   upsert(input: JobInput): { job: Job; created: boolean };
   list(filter?: JobFilter): Job[];
   get(id: number): (Job & { events: JobEvent[] }) | undefined;
+  /** The tracked job with this posting link (same normalisation as upsert); throws ValidationError for a bad link. */
+  findByUrl(url: string): Job | undefined;
   updateStatus(id: number, status: Status, note?: string): Job;
   addEvent(id: number, type: EventType, text: string): JobEvent;
   getBaseCv(): string | null;
   setBaseCv(markdown: string): void;
+  /** Codes of the countries the job search targets (see countries.ts), in list order. */
+  getTargetCountries(): string[];
+  /** Replace the target countries; throws ValidationError unless given an array of known codes. */
+  setTargetCountries(codes: unknown): string[];
 };
 
 type JobRow = {
@@ -173,6 +180,17 @@ export function createJobsRepo(db: DatabaseSync, clock: () => Date = () => new D
       return { ...toJob(r), events };
     },
 
+    findByUrl(raw) {
+      let url: string;
+      try {
+        url = normalizeUrl(raw ?? '');
+      } catch {
+        throw new ValidationError('url must be an http(s) link');
+      }
+      const r = db.prepare(`${SELECT_JOB} WHERE j.url = ?`).get(url) as JobRow | undefined;
+      return r ? toJob(r) : undefined;
+    },
+
     updateStatus(id, status, note) {
       return transaction(() => {
         changeStatus(mustGet(id), status, note?.trim() || undefined, nowIso());
@@ -192,6 +210,30 @@ export function createJobsRepo(db: DatabaseSync, clock: () => Date = () => new D
 
     setBaseCv(markdown) {
       db.prepare('INSERT INTO base_cv (id, markdown) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET markdown = excluded.markdown').run(markdown);
+    },
+
+    getTargetCountries() {
+      const r = db.prepare("SELECT value FROM settings WHERE key = 'target_countries'").get() as { value: string } | undefined;
+      if (!r) return [...DEFAULT_COUNTRIES];
+      let stored: unknown;
+      try {
+        stored = JSON.parse(r.value);
+      } catch {
+        return [...DEFAULT_COUNTRIES];
+      }
+      return Array.isArray(stored) ? knownCodes(stored.filter((c): c is string => typeof c === 'string')) : [...DEFAULT_COUNTRIES];
+    },
+
+    setTargetCountries(codes) {
+      if (!Array.isArray(codes) || !codes.every((c) => typeof c === 'string')) {
+        throw new ValidationError('countries must be a list of country codes');
+      }
+      const unknown = codes.filter((c) => !COUNTRIES.some((k) => k.code === c));
+      if (unknown.length) throw new ValidationError(`unknown country code: ${unknown.join(', ')}`);
+      const clean = knownCodes(codes);
+      db.prepare("INSERT INTO settings (key, value) VALUES ('target_countries', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+        .run(JSON.stringify(clean));
+      return clean;
     },
   };
 }

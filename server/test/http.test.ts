@@ -204,3 +204,42 @@ test('the CV is served when the install folder has a dot folder in its path', ()
   const res = await fetch(`${base}/api/jobs/${j.id}/cv`);
   assert.equal(res.status, 200);
 }, '.my-tracker-cv-'));
+
+const putSettings = (base: string, body: unknown, origin?: string) =>
+  fetch(`${base}/api/settings`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', ...(origin ? { origin } : { origin: base }) },
+    body: JSON.stringify(body),
+  });
+
+test('GET /api/settings lists every country with the defaults selected', () => withServer(async (base) => {
+  const res = await fetch(`${base}/api/settings`);
+  assert.equal(res.status, 200);
+  const { countries } = await res.json();
+  assert.equal(countries.length, 26);
+  assert.deepEqual(countries.filter((c: { selected: boolean }) => c.selected).map((c: { code: string }) => c.code), ['NL', 'IE', 'CA']);
+  assert.deepEqual(countries[0], { code: 'NL', name: 'Netherlands', geoId: 102890719, selected: true });
+}));
+
+test('PUT /api/settings changes the selection', () => withServer(async (base, repo) => {
+  const res = await putSettings(base, { countries: ['DE'] });
+  assert.equal(res.status, 200);
+  const sel = (await res.json()).countries.filter((c: { selected: boolean }) => c.selected).map((c: { code: string }) => c.code);
+  assert.deepEqual(sel, ['DE']);
+  assert.deepEqual(repo.getTargetCountries(), ['DE']);
+}));
+
+test('PUT /api/settings rejects bad input', () => withServer(async (base, repo) => {
+  for (const body of [{ countries: 'DE' }, { countries: ['XX'] }, {}, null]) {
+    const res = await putSettings(base, body);
+    assert.equal(res.status, 400, JSON.stringify(body));
+    assert.equal(typeof (await res.json()).error, 'string');
+  }
+  assert.deepEqual(repo.getTargetCountries(), ['NL', 'IE', 'CA']);
+}));
+
+test('PUT /api/settings from another site is refused', () => withServer(async (base, repo) => {
+  const res = await putSettings(base, { countries: ['DE'] }, 'https://evil.example');
+  assert.equal(res.status, 403);
+  assert.deepEqual(repo.getTargetCountries(), ['NL', 'IE', 'CA']);
+}));

@@ -28,6 +28,10 @@ CREATE TABLE IF NOT EXISTS base_cv (
   id       INTEGER PRIMARY KEY CHECK (id = 1),
   markdown TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS settings (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
 `;
 
 export function openDb(path: string): DatabaseSync {

@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { type JobsRepo, NotFoundError, ValidationError } from './jobs.ts';
 import { isStatus } from './status.ts';
 import { createMcpServer } from './mcp.ts';
+import { COUNTRIES } from './countries.ts';
 
 export type AppDeps = { repo: JobsRepo; cvDir: string };
 
@@ -178,6 +179,27 @@ export function createApp(deps: AppDeps): express.Express {
     });
   });
 
+  // Search settings: which countries the job-search skill looks in.
+  const settingsBody = () => {
+    const selected = new Set(deps.repo.getTargetCountries());
+    return { countries: COUNTRIES.map((c) => ({ ...c, selected: selected.has(c.code) })) };
+  };
+  app.get('/api/settings', (_req, res) => {
+    res.json(settingsBody());
+  });
+  app.put('/api/settings', (req, res) => {
+    try {
+      deps.repo.setTargetCountries(req.body?.countries);
+    } catch (e) {
+      if (e instanceof ValidationError) {
+        res.status(400).json({ error: e.message });
+        return;
+      }
+      throw e;
+    }
+    res.json(settingsBody());
+  });
+
   // MCP, stateless: a fresh server + transport per request.
   app.post('/mcp', async (req, res) => {
     const server = createMcpServer(deps);
@@ -194,6 +216,16 @@ export function createApp(deps: AppDeps): express.Express {
   };
   app.get('/mcp', methodNotAllowed);
   app.delete('/mcp', methodNotAllowed);
+
+  // A body that is not valid JSON gets a JSON error, not express's HTML page.
+  app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    const e = err as { type?: string; status?: number };
+    if (e?.type === 'entity.parse.failed' && !res.headersSent) {
+      res.status(400).json({ error: 'request body must be valid JSON' });
+      return;
+    }
+    next(err);
+  });
 
   return app;
 }

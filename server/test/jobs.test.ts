@@ -160,3 +160,35 @@ test('list and get include the latest event', () => {
   repo.addEvent(job.id, 'email', 'Interview invite');
   assert.deepEqual(repo.get(job.id)?.lastEvent, { at: '2026-12-02T10:00:00.000Z', type: 'email', text: 'Interview invite' });
 });
+
+test('target countries default to NL, IE, CA', () => {
+  const { repo } = setup();
+  assert.deepEqual(repo.getTargetCountries(), ['NL', 'IE', 'CA']);
+});
+
+test('setTargetCountries de-duplicates, keeps list order and persists', () => {
+  const db = openDb(':memory:');
+  assert.deepEqual(createJobsRepo(db).setTargetCountries(['DE', 'NL', 'DE']), ['NL', 'DE']);
+  assert.deepEqual(createJobsRepo(db).getTargetCountries(), ['NL', 'DE']);
+});
+
+test('setTargetCountries allows an empty selection', () => {
+  const { repo } = setup();
+  assert.deepEqual(repo.setTargetCountries([]), []);
+  assert.deepEqual(repo.getTargetCountries(), []);
+});
+
+test('setTargetCountries rejects unknown codes and non-arrays', () => {
+  const { repo } = setup();
+  assert.throws(() => repo.setTargetCountries(['XX']), ValidationError);
+  assert.throws(() => repo.setTargetCountries('NL'), ValidationError);
+  assert.throws(() => repo.setTargetCountries(null), ValidationError);
+  assert.throws(() => repo.setTargetCountries([1]), ValidationError);
+  assert.deepEqual(repo.getTargetCountries(), ['NL', 'IE', 'CA']);
+});
+
+test('a stored code that is no longer in the list is dropped on read', () => {
+  const db = openDb(':memory:');
+  db.prepare("INSERT INTO settings (key, value) VALUES ('target_countries', ?)").run(JSON.stringify(['NL', 'ZZ']));
+  assert.deepEqual(createJobsRepo(db).getTargetCountries(), ['NL']);
+});
