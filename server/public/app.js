@@ -2,7 +2,7 @@
 // through text nodes and attribute setters (see `h`), never as HTML.
 import {
   STATUS_ORDER, PICKABLE, statusLabel, countByStatus, filterJobs, sortJobs, relativeTime, formatDate,
-  lastUpdate, timeline,
+  lastUpdate, timeline, connectionStatus, cleanList, profileComplete,
 } from './view.js';
 
 /** @typedef {import('./view.js').Job} Job */
@@ -113,7 +113,8 @@ async function checkServer() {
 
 // ---------- Overview ----------
 
-function renderOverview() {
+/** @param {Setup | null} [setup] */
+function renderOverview(setup = null) {
   const counts = countByStatus(state.jobs);
   const inProgress = counts.interview + counts.assessment;
   const newest = state.jobs.reduce((m, j) => (j.createdAt > m ? j.createdAt : m), '');
@@ -165,7 +166,7 @@ function renderOverview() {
 
   app.replaceChildren(
     h('div', null, h('h1', null, 'Your applications'), h('p', { class: 'subtitle' }, subtitle)),
-    stats, table);
+    ...[setup && setupNotice(setup)].filter((n) => n !== null && n !== undefined), stats, table);
   renderRows();
   document.title = 'MY-Tracker';
 }
@@ -339,53 +340,437 @@ function timelineCard(job) {
 
 /** @typedef {{ code: string, name: string, geoId: number, selected: boolean }} Country */
 
-async function renderSettings() {
-  /** @type {{ countries: Country[] }} */
-  let data;
+// ---------- Setup pieces (shared by the wizard and Settings) ----------
+
+/**
+ * @typedef {{ titles: string[], yearsExperience: number | null, languages: string[], skills: string[],
+ *   needsSponsorship: boolean | null, livesIn: string, filledBy: 'claude'|'user'|null, filledAt: string | null }} Profile
+ * @typedef {{ setupDone: boolean, cv: { pdf: boolean, pdfAt: string | null, text: boolean, textAt: string | null },
+ *   profile: Profile, countries: string[], seen: import('./view.js').Seen }} Setup
+ */
+
+const SETTINGS_HELP = 'Open Claude Code in the MY-Tracker folder and say “set up my job search”. Claude reads your CV and fills this in.';
+const CV_MAX = 5 * 1024 * 1024;
+
+/** @returns {Promise<Setup>} */
+const loadSetup = () => api('/api/setup');
+
+/** Upload a PDF as the CV; returns true on success. @param {File} file */
+async function uploadCv(file) {
+  if (file.type !== 'application/pdf' && !/\.pdf$/i.test(file.name)) {
+    toast('Pick a PDF file.');
+    return false;
+  }
+  if (file.size > CV_MAX) {
+    toast('The PDF must be 5 MB or smaller.');
+    return false;
+  }
   try {
-    data = await api('/api/settings');
+    const res = await fetch('/api/cv', { method: 'PUT', headers: { 'content-type': 'application/pdf' }, body: file });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || `Upload failed (${res.status})`);
+    toast('CV uploaded');
+    return true;
+  } catch (e) {
+    toast(`Could not upload: ${/** @type {Error} */ (e).message}`);
+    return false;
+  }
+}
+
+/** What we know about the CV, in a sentence. @param {Setup['cv']} cv */
+function cvStatus(cv) {
+  if (cv.pdf && cv.pdfAt && (!cv.textAt || cv.pdfAt > cv.textAt)) {
+    return `PDF uploaded ${relativeTime(cv.pdfAt)}. Claude reads it the first time it needs it.`;
+  }
+  if (cv.pdf && cv.pdfAt) return `PDF uploaded ${relativeTime(cv.pdfAt)}; Claude has read it.`;
+  if (cv.text) return 'Your CV is already set (as text). Upload a PDF to replace it.';
+  return 'No CV yet.';
+}
+
+/** A file button that uploads a PDF and then calls `done`. @param {string} label @param {() => void} done */
+function cvUploadButton(label, done) {
+  const input = /** @type {HTMLInputElement} */ (h('input', { type: 'file', accept: 'application/pdf,.pdf', class: 'visually-hidden' }));
+  const btn = /** @type {HTMLButtonElement} */ (h('button', { class: 'btn', type: 'button', onclick: () => input.click() }, label));
+  input.addEventListener('change', async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    btn.disabled = true;
+    const ok = await uploadCv(file);
+    btn.disabled = false;
+    input.value = '';
+    if (ok) done();
+  });
+  return h('span', null, btn, input);
+}
+
+/**
+ * Text chips you add with Enter and remove with ×.
+ * @param {string} label @param {string[]} items @param {number} max @param {string} placeholder @param {() => void} onChange
+ */
+function chipsField(label, items, max, placeholder, onChange) {
+  let list = [...items];
+  const id = `f-${label.toLowerCase().replace(/\W+/g, '-')}`;
+  const chips = h('ul', { class: 'chips', 'aria-label': label });
+  const input = /** @type {HTMLInputElement} */ (h('input', { id, type: 'text', placeholder, maxlength: 60 }));
+  const render = () => chips.replaceChildren(...list.map((v) => h('li', { class: 'chip' }, v,
+    h('button', { type: 'button', 'aria-label': `Remove ${v}`, onclick: () => { list = list.filter((x) => x !== v); render(); onChange(); } }, '×'))));
+  const add = () => {
+    if (!input.value.trim()) return;
+    list = cleanList([...list, ...input.value.split(',')], max);
+    input.value = '';
+    render();
+    onChange();
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); add(); }
+  });
+  input.addEventListener('blur', add);
+  render();
+  return {
+    el: h('div', { class: 'field' }, h('label', { for: id }, label), chips, input,
+      h('span', { class: 'muted small' }, `Press Enter to add. Up to ${max}.`)),
+    get: () => { add(); return list; },
+  };
+}
+
+/**
+ * The editable profile. `onTouch` fires on the first edit.
+ * @param {Profile} p @param {() => void} [onTouch]
+ */
+function profileFields(p, onTouch = () => {}) {
+  const titles = chipsField('Job titles to search for', p.titles, 8, 'e.g. AI Engineer', onTouch);
+  const languages = chipsField('Languages you speak', p.languages, 10, 'e.g. English', onTouch);
+  const skills = chipsField('Main skills', p.skills, 20, 'e.g. Python', onTouch);
+  const years = /** @type {HTMLInputElement} */ (h('input', { id: 'f-years', type: 'number', min: 0, max: 50, step: 1,
+    value: p.yearsExperience ?? '', oninput: onTouch }));
+  const livesIn = /** @type {HTMLInputElement} */ (h('input', { id: 'f-lives', type: 'text', maxlength: 60, value: p.livesIn, oninput: onTouch }));
+  const radio = (/** @type {string} */ v, /** @type {string} */ text) => h('label', { class: 'radio' },
+    h('input', { type: 'radio', name: 'sponsorship', value: v, checked: p.needsSponsorship === (v === 'yes') && p.needsSponsorship !== null, onchange: onTouch }), text);
+  const sponsorship = h('fieldset', { class: 'field' },
+    h('legend', null, 'Do you need visa sponsorship to work in your target countries?'),
+    h('div', { class: 'radio-row' }, radio('yes', 'Yes'), radio('no', 'No')),
+    h('span', { class: 'muted small' }, 'Jobs that say they don’t sponsor are skipped only if you answer Yes.'));
+  const el = h('div', { class: 'profile-fields' },
+    titles.el,
+    h('div', { class: 'field-row' },
+      h('div', { class: 'field' }, h('label', { for: 'f-years' }, 'Years of experience'), years),
+      h('div', { class: 'field' }, h('label', { for: 'f-lives' }, 'Where do you live now?'), livesIn)),
+    languages.el, skills.el, sponsorship);
+  return {
+    el,
+    /** @returns {Partial<Profile> | string} the patch, or what is missing */
+    value() {
+      const t = titles.get();
+      if (!t.length) return 'Add at least one job title.';
+      const checked = /** @type {HTMLInputElement | null} */ (el.querySelector('input[name="sponsorship"]:checked'));
+      if (!checked) return 'Answer the visa sponsorship question.';
+      const y = years.value.trim();
+      if (y && !/^\d+$/.test(y)) return 'Years of experience must be a whole number.';
+      return {
+        titles: t, languages: languages.get(), skills: skills.get(), livesIn: livesIn.value.trim(),
+        yearsExperience: y ? Number(y) : null, needsSponsorship: checked.value === 'yes',
+      };
+    },
+  };
+}
+
+/** Save the profile; returns true on success. @param {ReturnType<typeof profileFields>} fields */
+async function saveProfile(fields) {
+  const v = fields.value();
+  if (typeof v === 'string') {
+    toast(v);
+    return false;
+  }
+  try {
+    await api('/api/profile', { method: 'PUT', body: JSON.stringify(v) });
+    return true;
+  } catch (e) {
+    toast(`Could not save: ${/** @type {Error} */ (e).message}`);
+    return false;
+  }
+}
+
+/** @param {Profile} p */
+function profileSource(p) {
+  if (p.filledBy === 'claude' && p.filledAt) return `Filled by Claude from your CV ${relativeTime(p.filledAt)}. Check it and change anything that’s off.`;
+  if (p.filledBy === 'user' && p.filledAt) return `Last changed by you ${relativeTime(p.filledAt)}.`;
+  return '';
+}
+
+/**
+ * The country checkboxes. @param {{ code: string, name: string, selected: boolean }[]} countries @param {() => void} [onChange]
+ */
+function countryPicker(countries, onChange = () => {}) {
+  const boxes = countries.map((c) =>
+    /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', name: 'country', value: c.code, checked: c.selected, onchange: onChange })));
+  return {
+    el: h('div', { class: 'country-grid' }, ...countries.map((c, i) => h('label', { class: 'country' }, boxes[i], c.name))),
+    get: () => boxes.filter((b) => b.checked).map((b) => b.value),
+  };
+}
+
+/** @param {string[]} countries */
+async function saveCountries(countries) {
+  try {
+    await api('/api/settings', { method: 'PUT', body: JSON.stringify({ countries }) });
+    return true;
+  } catch (e) {
+    toast(`Could not save: ${/** @type {Error} */ (e).message}`);
+    return false;
+  }
+}
+
+/** The connections checklist. @param {Setup['seen']} seen @param {() => void} refresh */
+function connectionList(seen, refresh) {
+  /** @param {string} name @param {{ tone: string, label: string }} st @param {(Node | string)[]} steps */
+  const row = (name, st, steps) => h('li', { class: `conn-row tone-${st.tone}` },
+    h('div', { class: 'conn-head' }, h('span', { class: 'conn-name' }, name), h('span', { class: 'conn-state' }, st.label)),
+    st.tone === 'wait' && steps.length ? h('div', { class: 'conn-steps muted' }, ...steps) : null);
+  const confirmGmail = h('button', { class: 'btn', type: 'button', onclick: async () => {
+    try {
+      await api('/api/setup', { method: 'PUT', body: JSON.stringify({ gmailConfirmed: true }) });
+      refresh();
+    } catch (e) {
+      toast(`Could not save: ${/** @type {Error} */ (e).message}`);
+    }
+  } }, 'I’ve connected it');
+  return h('ul', { class: 'conn-list' },
+    row('Server', { tone: 'ok', label: 'Running' }, []),
+    row('Claude Code', connectionStatus('claude', seen), [
+      'Add the MY-Tracker MCP server to Claude Code (README, step 4), then ask Claude anything about your jobs.']),
+    row('Browser extension', connectionStatus('extension', seen), [
+      'Load the extension (README, step 3), then save any job with it and this turns green.']),
+    row('Gmail (optional)', connectionStatus('gmail', seen), [
+      h('span', null, 'In Claude: Settings → Connectors → Gmail. Claude then updates job statuses from your emails. '), confirmGmail]));
+}
+
+// ---------- Setup wizard ----------
+
+const STEPS = ['Your CV', 'Your profile', 'Countries', 'Connections'];
+let setupRender = 0;
+
+/** @param {number} step */
+function onSetupStep(step) {
+  return location.hash === `#/setup/${step}`;
+}
+
+async function finishSetup() {
+  try {
+    await api('/api/setup', { method: 'PUT', body: JSON.stringify({ done: true }) });
+    location.hash = '#/';
+  } catch (e) {
+    toast(`Could not save: ${/** @type {Error} */ (e).message}`);
+  }
+}
+
+/** @param {number} step */
+async function renderSetup(step) {
+  const token = ++setupRender;
+  /** @type {Setup} */
+  let s;
+  try {
+    s = await loadSetup();
+  } catch {
+    if (!onSetupStep(step)) return;
+    app.replaceChildren(h('div', { class: 'card empty' }, 'Could not load the setup. Is the server running?'));
+    return;
+  }
+  if (!onSetupStep(step) || token !== setupRender) return;
+  document.title = 'Set up — MY-Tracker';
+
+  const next = /** @type {HTMLButtonElement} */ (h('button', { class: 'btn primary', type: 'button' }, step === 4 ? 'Finish' : 'Next'));
+  const go = (/** @type {number} */ n) => { location.hash = `#/setup/${n}`; };
+  /** @type {Node[]} */
+  let body = [];
+  /** @type {() => Promise<boolean>} */
+  let beforeNext = async () => true;
+
+  if (step === 1) {
+    next.disabled = !s.cv.pdf && !s.cv.text;
+    body = [
+      h('h2', null, 'Upload your CV'),
+      h('p', { class: 'muted' }, 'A PDF, up to 5 MB. Claude reads it to fill in your job-search profile and to tailor your CV for each job.'),
+      h('p', null, cvStatus(s.cv)),
+      h('div', null, cvUploadButton(s.cv.pdf || s.cv.text ? 'Replace PDF' : 'Choose PDF', () => renderSetup(1))),
+    ];
+  } else if (step === 2) {
+    let touched = false;
+    const fields = profileFields(s.profile, () => { touched = true; });
+    const empty = !s.profile.titles.length;
+    body = [
+      h('h2', null, 'Your job-search profile'),
+      empty
+        ? h('div', { class: 'callout' }, h('strong', null, 'Let Claude fill this in. '), SETTINGS_HELP,
+          h('span', { class: 'muted small waiting' }, ' Waiting for Claude… (or fill it in yourself below)'))
+        : h('p', { class: 'muted' }, profileSource(s.profile)),
+      fields.el,
+    ];
+    beforeNext = () => saveProfile(fields);
+    if (empty) {
+      // Show Claude's answer as soon as it arrives, unless the person has started typing.
+      const poll = async () => {
+        if (!onSetupStep(2) || token !== setupRender || touched) return;
+        try {
+          const fresh = await loadSetup();
+          if (fresh.profile.titles.length && onSetupStep(2) && token === setupRender && !touched) {
+            renderSetup(2);
+            return;
+          }
+        } catch { /* keep waiting */ }
+        setTimeout(poll, 4000);
+      };
+      setTimeout(poll, 4000);
+    }
+  } else if (step === 3) {
+    /** @type {{ countries: { code: string, name: string, selected: boolean }[] }} */
+    const settings = await api('/api/settings').catch(() => ({ countries: [] }));
+    if (!onSetupStep(3) || token !== setupRender) return;
+    const picker = countryPicker(settings.countries);
+    body = [
+      h('h2', null, 'Where do you want to work?'),
+      h('p', { class: 'muted' }, 'The job search looks for jobs on LinkedIn in these countries.'),
+      picker.el,
+    ];
+    beforeNext = async () => {
+      const picked = picker.get();
+      if (!picked.length) {
+        toast('Pick at least one country.');
+        return false;
+      }
+      return saveCountries(picked);
+    };
+  } else {
+    body = [
+      h('h2', null, 'Connections'),
+      h('p', { class: 'muted' }, 'These turn green once they’ve been used. You can finish now and connect them later from Settings.'),
+      connectionList(s.seen, () => renderSetup(4)),
+    ];
+  }
+
+  next.addEventListener('click', async () => {
+    next.disabled = true;
+    const ok = await beforeNext();
+    next.disabled = false;
+    if (!ok) return;
+    if (step === 4) await finishSetup();
+    else go(step + 1);
+  });
+
+  app.replaceChildren(
+    h('div', null, h('h1', null, 'Set up MY-Tracker'), h('p', { class: 'subtitle' }, 'Four short steps. You can change everything later in Settings.')),
+    h('ol', { class: 'wizard-steps' }, ...STEPS.map((name, i) => h('li', {
+      class: i + 1 === step ? 'current' : i + 1 < step ? 'done' : '', 'aria-current': i + 1 === step ? 'step' : null,
+    }, h('span', { class: 'step-n' }, i + 1), name))),
+    h('section', { class: 'card' }, h('div', { class: 'card-body' }, ...body,
+      h('div', { class: 'form-foot' },
+        h('button', { class: 'link-btn', type: 'button', onclick: finishSetup }, 'Skip setup'),
+        h('div', { class: 'actions' },
+          step > 1 ? h('button', { class: 'btn', type: 'button', onclick: () => go(step - 1) }, 'Back') : null, next)))));
+}
+
+// ---------- Settings ----------
+
+async function renderSettings() {
+  /** @type {Setup} */
+  let s;
+  /** @type {{ countries: { code: string, name: string, selected: boolean }[] }} */
+  let settings;
+  /** @type {{ markdown: string | null }} */
+  let cvText;
+  try {
+    [s, settings, cvText] = await Promise.all([loadSetup(), api('/api/settings'), api('/api/cv/text')]);
   } catch {
     if (!onSettings()) return;
     app.replaceChildren(backLink(), h('div', { class: 'card empty' }, 'Could not load the settings. Is the server running?'));
     return;
   }
   if (!onSettings()) return; // the person moved on while this was loading
-  document.title = 'Search settings — MY-Tracker';
+  document.title = 'Settings — MY-Tracker';
+  const reload = () => { if (onSettings()) renderSettings(); };
 
-  const boxes = data.countries.map((c) =>
-    /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', name: 'country', value: c.code, checked: c.selected })));
-  const count = h('span', { class: 'muted small', 'aria-live': 'polite' });
-  const save = /** @type {HTMLButtonElement} */ (h('button', { class: 'btn primary', type: 'submit' }, 'Save'));
-  const updateCount = () => {
-    const n = boxes.filter((b) => b.checked).length;
-    count.textContent = n === 0 ? 'No countries selected: the job search will ask you to pick some.' : `${n} selected`;
-  };
+  /** @param {string} title @param {string} sub @param {...(Node | null)} children */
+  const section = (title, sub, ...children) => h('section', { class: 'card' },
+    h('div', { class: 'card-body' }, h('h2', null, title), sub ? h('p', { class: 'muted' }, sub) : null, ...children));
 
-  const form = h('form', { class: 'card-body' },
-    h('h2', null, 'Target countries'),
-    h('p', { class: 'muted' }, 'The job-search skill looks for jobs on LinkedIn in these countries.'),
-    h('div', { class: 'country-grid' }, ...data.countries.map((c, i) => h('label', { class: 'country' }, boxes[i], c.name))),
-    h('div', { class: 'form-foot' }, count, save));
-  form.addEventListener('change', updateCount);
-  form.addEventListener('submit', async (ev) => {
-    ev.preventDefault();
-    save.disabled = true;
+  // CV
+  const md = /** @type {HTMLTextAreaElement} */ (h('textarea', { class: 'cv-text', 'aria-label': 'CV text', rows: 12 }, cvText.markdown ?? ''));
+  const saveMd = /** @type {HTMLButtonElement} */ (h('button', { class: 'btn', type: 'button', onclick: async () => {
+    saveMd.disabled = true;
     try {
-      const countries = boxes.filter((b) => b.checked).map((b) => b.value);
-      await api('/api/settings', { method: 'PUT', body: JSON.stringify({ countries }) });
-      toast('Search settings saved');
+      await api('/api/cv/text', { method: 'PUT', body: JSON.stringify({ markdown: md.value }) });
+      toast('CV text saved');
     } catch (e) {
       toast(`Could not save: ${/** @type {Error} */ (e).message}`);
     } finally {
-      save.disabled = false;
+      saveMd.disabled = false;
     }
-  });
+  } }, 'Save text'));
+  const cvSection = section('Your CV', cvStatus(s.cv),
+    h('div', { class: 'actions' }, cvUploadButton(s.cv.pdf ? 'Replace PDF' : 'Upload PDF', reload),
+      s.cv.pdf ? h('a', { class: 'btn', href: '/api/cv', target: '_blank', rel: 'noopener' }, icon('pdf'), 'View PDF') : null),
+    h('details', null, h('summary', null, 'CV text Claude works from'),
+      h('p', { class: 'muted small' }, cvText.markdown === null
+        ? 'Claude writes this from your PDF the first time it needs it.'
+        : 'Claude made this from your CV. Fix anything it got wrong.'),
+      md, h('div', null, saveMd)));
+
+  // Profile
+  const fields = profileFields(s.profile);
+  const saveP = /** @type {HTMLButtonElement} */ (h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+    saveP.disabled = true;
+    if (await saveProfile(fields)) { toast('Profile saved'); reload(); }
+    saveP.disabled = false;
+  } }, 'Save profile'));
+  const refill = h('button', { class: 'link-btn', type: 'button', onclick: async () => {
+    if (!confirm('Clear the titles, years, languages, skills and country so Claude fills them from your CV again? Your visa answer stays.')) return;
+    try {
+      await api('/api/profile/fill', { method: 'DELETE' });
+      toast('Cleared. Ask Claude to “set up my job search”.');
+      reload();
+    } catch (e) {
+      toast(`Could not clear: ${/** @type {Error} */ (e).message}`);
+    }
+  } }, 'Refill from CV');
+  const profileSection = section('Job-search profile',
+    s.profile.titles.length ? profileSource(s.profile) : '',
+    s.profile.titles.length ? null : h('div', { class: 'callout' }, SETTINGS_HELP),
+    fields.el, h('div', { class: 'form-foot' }, s.profile.titles.length ? refill : h('span'), saveP));
+
+  // Countries
+  const count = h('span', { class: 'muted small', 'aria-live': 'polite' });
+  const picker = countryPicker(settings.countries, () => updateCount());
+  const updateCount = () => {
+    const n = picker.get().length;
+    count.textContent = n === 0 ? 'No countries selected: the job search will ask you to pick some.' : `${n} selected`;
+  };
   updateCount();
+  const saveC = /** @type {HTMLButtonElement} */ (h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+    saveC.disabled = true;
+    if (await saveCountries(picker.get())) toast('Countries saved');
+    saveC.disabled = false;
+  } }, 'Save'));
+  const countrySection = section('Target countries', 'The job search looks for jobs on LinkedIn in these countries.',
+    picker.el, h('div', { class: 'form-foot' }, count, saveC));
 
   app.replaceChildren(backLink(),
     h('div', { class: 'title-block' },
-      h('div', null, h('h1', null, 'Search settings'), h('p', { class: 'subtitle' }, 'Where the job search looks for jobs'))),
-    h('section', { class: 'card' }, form));
+      h('div', null, h('h1', null, 'Settings'), h('p', { class: 'subtitle' }, 'Your CV, what the job search looks for, and connections')),
+      h('a', { class: 'btn', href: '#/setup/1' }, 'Run setup again')),
+    cvSection, profileSection, countrySection,
+    section('Connections', 'These turn green once they’ve been used.', connectionList(s.seen, reload)));
+}
+
+/** A reminder on the overview while the job search can't run yet. @param {Setup} s */
+function setupNotice(s) {
+  /** @type {string[]} */
+  const missing = [];
+  if (!s.cv.pdf && !s.cv.text) missing.push('upload your CV');
+  if (!s.profile.titles.length) missing.push('let Claude fill your profile');
+  else if (!profileComplete(s.profile)) missing.push('answer the visa question');
+  if (!s.countries.length) missing.push('pick target countries');
+  if (!missing.length) return null;
+  return h('div', { class: 'callout notice' }, h('strong', null, 'Finish setting up the job search: '),
+    `${missing.join(', ')}. `, h('a', { href: '#/settings' }, 'Open Settings'));
 }
 
 /** @param {string} tone */
@@ -404,8 +789,13 @@ function onSettings() {
   return location.hash === '#/settings';
 }
 
+function setupStep() {
+  const m = /^#\/setup(?:\/([1-4]))?$/.exec(location.hash);
+  return m ? Number(m[1] ?? 1) : 0;
+}
+
 function onOverview() {
-  return !/^#\/job\/\d+$/.test(location.hash) && !onSettings();
+  return !/^#\/job\/\d+$/.test(location.hash) && !onSettings() && !setupStep();
 }
 
 async function route() {
@@ -416,14 +806,19 @@ async function route() {
     await renderDetail(Number(m[1]));
   } else if (onSettings()) {
     await renderSettings();
+  } else if (setupStep()) {
+    await renderSetup(setupStep());
   } else {
-    try {
-      await loadJobs();
-    } catch {
-      toast('Could not load jobs. Is the server running?');
-    }
+    const [, setup] = await Promise.all([
+      loadJobs().catch(() => toast('Could not load jobs. Is the server running?')),
+      loadSetup().catch(() => null),
+    ]);
     if (!onOverview()) return; // a job was opened while the list was loading
-    renderOverview();
+    if (setup && !setup.setupDone) {
+      location.replace('#/setup/1');
+      return;
+    }
+    renderOverview(setup);
   }
   window.scrollTo(0, 0);
 }

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   STATUS_ORDER, statusLabel, countByStatus, filterJobs, sortJobs, relativeTime, formatDate, eventSummary, lastUpdate, timeline,
+  connectionStatus, cleanList, profileComplete,
 } from '../public/view.js';
 
 type J = Parameters<typeof countByStatus>[0][number];
@@ -95,4 +96,29 @@ test('timeline is newest first and ends with how the job was added', () => {
   assert.equal(t[2].detail, 'From linkedin');
   const saved = { ...job({ status: 'saved', displayStatus: 'saved', appliedAt: null }), events: [] };
   assert.equal(timeline(saved)[0].title, 'Saved for later');
+});
+
+test('connectionStatus', () => {
+  const now = new Date('2026-12-13T12:00:00Z');
+  const seen = { claude: '2026-12-13T10:00:00Z', extension: null, gmail: null, gmailConfirmed: false };
+  assert.deepEqual(connectionStatus('claude', seen, now), { tone: 'ok', label: 'Connected · used 2 hours ago' });
+  assert.deepEqual(connectionStatus('extension', seen, now), { tone: 'wait', label: 'Not yet' });
+  assert.deepEqual(connectionStatus('gmail', seen, now), { tone: 'wait', label: 'Not yet' });
+  assert.deepEqual(connectionStatus('gmail', { ...seen, gmailConfirmed: true }, now), { tone: 'ok', label: 'You connected it' });
+  const used = connectionStatus('gmail', { ...seen, gmail: '2026-12-13T11:30:00Z', gmailConfirmed: true }, now);
+  assert.equal(used.tone, 'ok');
+  assert.equal(used.label, 'Used by Claude 30 min ago');
+});
+
+test('cleanList', () => {
+  assert.deepEqual(cleanList([' A ', 'a', '', '  ', 'B', 'C'], 2), ['A', 'B']);
+  assert.deepEqual(cleanList([], 5), []);
+});
+
+test('profileComplete', () => {
+  const p = { titles: [], needsSponsorship: null };
+  assert.equal(profileComplete(p), false);
+  assert.equal(profileComplete({ ...p, titles: ['X'] }), false);
+  assert.equal(profileComplete({ ...p, titles: ['X'], needsSponsorship: false }), true);
+  assert.equal(profileComplete({ ...p, needsSponsorship: true }), false);
 });
