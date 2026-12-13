@@ -144,3 +144,54 @@ export function timeline(j) {
   });
   return items;
 }
+
+/** @typedef {{ claude: string | null, extension: string | null, gmail: string | null, gmailConfirmed: boolean }} Seen */
+
+/**
+ * How a connection looks on the setup checklist.
+ * @param {'claude'|'extension'|'gmail'} kind
+ * @param {Seen} seen
+ * @param {Date} [now]
+ * @returns {{ tone: 'ok'|'wait', label: string }}
+ */
+export function connectionStatus(kind, seen, now = new Date()) {
+  const at = seen[kind];
+  if (at) return { tone: 'ok', label: kind === 'gmail' ? `Used by Claude ${relativeTime(at, now)}` : `Connected · used ${relativeTime(at, now)}` };
+  if (kind === 'gmail' && seen.gmailConfirmed) return { tone: 'ok', label: 'You connected it' };
+  return { tone: 'wait', label: 'Not yet' };
+}
+
+/**
+ * Trimmed, non-empty, case-insensitively unique items, at most `max`.
+ * @param {string[]} items @param {number} max
+ */
+export function cleanList(items, max) {
+  /** @type {string[]} */
+  const out = [];
+  for (const raw of items) {
+    const t = raw.trim();
+    if (t && !out.some((o) => o.toLowerCase() === t.toLowerCase())) out.push(t);
+  }
+  return out.slice(0, max);
+}
+
+/** The job search can run once it has titles and the sponsorship answer. @param {{ titles: string[], needsSponsorship: boolean | null }} p */
+export function profileComplete(p) {
+  return p.titles.length > 0 && p.needsSponsorship !== null;
+}
+
+/**
+ * The profile fields the person actually changed, so a save never overwrites what Claude filled with values
+ * the form only happened to show.
+ * @template {Record<string, unknown>} P
+ * @param {P} loaded @param {P} edited
+ * @returns {Partial<P>}
+ */
+export function profilePatch(loaded, edited) {
+  /** @type {Partial<P>} */
+  const out = {};
+  for (const key of /** @type {(keyof P)[]} */ (Object.keys(edited))) {
+    if (JSON.stringify(edited[key]) !== JSON.stringify(loaded[key])) out[key] = edited[key];
+  }
+  return out;
+}

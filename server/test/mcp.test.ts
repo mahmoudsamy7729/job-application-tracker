@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createApp } from '../src/http.ts';
@@ -10,15 +12,18 @@ import { createJobsRepo } from '../src/jobs.ts';
 
 type ToolResult = { content: { type: string; text: string }[]; isError?: boolean };
 
-async function withClient(fn: (client: Client, repo: ReturnType<typeof createJobsRepo>) => Promise<void>) {
-  const repo = createJobsRepo(openDb(':memory:'));
-  const server = createApp({ repo, cvDir: tmpdir() }).listen(0, '127.0.0.1');
+async function withClient(
+  fn: (client: Client, repo: ReturnType<typeof createJobsRepo>, dataDir: string) => Promise<void>, clock?: () => Date,
+) {
+  const repo = createJobsRepo(openDb(':memory:'), clock);
+  const dataDir = join(mkdtempSync(join(tmpdir(), 'my-tracker-data-')), 'data');
+  const server = createApp({ repo, cvDir: tmpdir(), dataDir }).listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
   const { port } = server.address() as AddressInfo;
   const client = new Client({ name: 'test', version: '1.0.0' });
   await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`)));
   try {
-    await fn(client, repo);
+    await fn(client, repo, dataDir);
   } finally {
     await client.close();
     server.close();
@@ -29,11 +34,11 @@ const call = async (client: Client, name: string, args: Record<string, unknown> 
   (await client.callTool({ name, arguments: args })) as ToolResult;
 const json = (r: ToolResult) => JSON.parse(r.content[0]!.text);
 
-test('lists the ten tools', () => withClient(async (client) => {
+test('lists the eleven tools', () => withClient(async (client) => {
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map((t) => t.name).sort(), [
     'add_note', 'find_jobs_for_email', 'get_base_cv', 'get_job', 'get_search_settings', 'list_jobs', 'save_job',
-    'save_tailored_cv', 'set_base_cv', 'update_status',
+    'save_tailored_cv', 'set_base_cv', 'set_profile', 'update_status',
   ]);
   for (const t of tools) assert.ok(t.description && t.description.length > 20, `${t.name} needs a description`);
 }));
@@ -72,7 +77,7 @@ test('list_jobs omits descriptions and filters by status', () => withClient(asyn
 test('base CV tools', () => withClient(async (client) => {
   assert.match((await call(client, 'get_base_cv')).content[0]!.text, /No base CV saved yet/);
   await call(client, 'set_base_cv', { markdown: '# Me' });
-  assert.equal((await call(client, 'get_base_cv')).content[0]!.text, '# Me');
+  assert.match((await call(client, 'get_base_cv')).content[0]!.text, /^# Me/);
 }));
 
 test('get_job with unknown id is an error', () => withClient(async (client) => {
@@ -109,6 +114,7 @@ test('save_job refuses a bad url', () => withClient(async (client, repo) => {
 }));
 
 test('get_search_settings returns the target countries with LinkedIn ids', () => withClient(async (client, repo) => {
+  repo.setTargetCountries(['NL', 'IE', 'CA']);
   const first = json(await call(client, 'get_search_settings'));
   assert.deepEqual(first.countries, [
     { code: 'NL', name: 'Netherlands', geoId: 102890719 },
@@ -120,7 +126,7 @@ test('get_search_settings returns the target countries with LinkedIn ids', () =>
   repo.setTargetCountries([]);
   const empty = json(await call(client, 'get_search_settings'));
   assert.deepEqual(empty.countries, []);
-  assert.match(empty.note, /Search settings/);
+  assert.ok(empty.notes.some((n: string) => /Settings/.test(n) && /countries/.test(n)));
 }));
 
 test('save_job leaves an already tracked job untouched', () => withClient(async (client, repo) => {
@@ -145,4 +151,101 @@ test('get_search_settings also lists every available country', () => withClient(
   const body = json(await call(client, 'get_search_settings'));
   assert.equal(body.available.length, 26);
   assert.deepEqual(body.available.find((c: { code: string }) => c.code === 'DE'), { code: 'DE', name: 'Germany', geoId: 101282230 });
+}));
+
+const writePdf = (dataDir: string) => {
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(join(dataDir, 'base-cv.pdf'), '%PDF-1.7\n%%EOF\n');
+};
+const text = (r: ToolResult) => r.content[0]!.text;
+const FULL = { titles: ['AI Engineer'], yearsExperience: 3, languages: ['English', 'Arabic'], skills: ['Python'], livesIn: 'Egypt' };
+
+test('get_base_cv points Claude to an uploaded PDF', () => withClient(async (client, repo, dataDir) => {
+  repo.setProfile(FULL, 'user');
+  writePdf(dataDir);
+  repo.recordCvPdfUpload();
+  const first = text(await call(client, 'get_base_cv'));
+  assert.ok(first.includes(join(dataDir, 'base-cv.pdf')), first);
+  assert.match(first, /set_base_cv/);
+  await call(client, 'set_base_cv', { markdown: '# Me' });
+  assert.equal(text(await call(client, 'get_base_cv')), '# Me');
+}));
+
+test('get_base_cv prefers a newer PDF over older text', () => {
+  let now = new Date('2026-12-01T10:00:00Z');
+  return withClient(async (client, repo, dataDir) => {
+    repo.setProfile(FULL, 'user');
+    repo.setBaseCv('# Old');
+    assert.equal(text(await call(client, 'get_base_cv')), '# Old');
+    now = new Date('2026-12-02T10:00:00Z');
+    writePdf(dataDir);
+    repo.recordCvPdfUpload();
+    const r = text(await call(client, 'get_base_cv'));
+    assert.ok(r.includes(join(dataDir, 'base-cv.pdf')), r);
+    assert.doesNotMatch(r, /# Old/);
+  }, () => now);
+});
+
+test('get_base_cv keeps the text when the PDF file is gone', () => withClient(async (client, repo) => {
+  repo.setProfile(FULL, 'user');
+  repo.recordCvPdfUpload();
+  repo.setBaseCv('# Me');
+  assert.equal(text(await call(client, 'get_base_cv')), '# Me');
+}));
+
+test('get_base_cv asks Claude to fill an empty profile', () => withClient(async (client, repo) => {
+  repo.setBaseCv('# Me');
+  const r = text(await call(client, 'get_base_cv'));
+  assert.match(r, /^# Me/);
+  assert.match(r, /set_profile/);
+  repo.setProfile({ titles: ['AI Engineer'] }, 'claude');
+  assert.equal(text(await call(client, 'get_base_cv')), '# Me');
+}));
+
+test('set_profile fills the profile as Claude', () => withClient(async (client, repo) => {
+  const r = await call(client, 'set_profile', FULL);
+  assert.equal(r.isError, undefined);
+  assert.equal(json(r).profile.filledBy, 'claude');
+  const p = repo.getProfile();
+  assert.deepEqual(p.titles, ['AI Engineer']);
+  assert.equal(p.yearsExperience, 3);
+  assert.deepEqual(p.languages, ['English', 'Arabic']);
+  assert.equal(p.livesIn, 'Egypt');
+  assert.equal(p.filledBy, 'claude');
+}));
+
+test('set_profile ignores sponsorship unless the user confirmed it', () => withClient(async (client, repo) => {
+  const r = json(await call(client, 'set_profile', { titles: ['X'], needsSponsorship: true }));
+  assert.deepEqual(r.ignored, ['needsSponsorship']);
+  assert.equal(repo.getProfile().needsSponsorship, null);
+  const ok = json(await call(client, 'set_profile', { needsSponsorship: true, confirmedByUser: true }));
+  assert.equal(ok.ignored, undefined);
+  assert.equal(repo.getProfile().needsSponsorship, true);
+  assert.deepEqual(repo.getProfile().titles, ['X']);
+}));
+
+test('set_profile rejects bad input', () => withClient(async (client, repo) => {
+  const r = await call(client, 'set_profile', { titles: [] });
+  assert.equal(r.isError, true);
+  assert.deepEqual(repo.getProfile().titles, []);
+}));
+
+test('get_search_settings returns the profile and what is missing', () => withClient(async (client, repo) => {
+  const fresh = json(await call(client, 'get_search_settings'));
+  assert.deepEqual(fresh.countries, []);
+  assert.deepEqual(fresh.profile.titles, []);
+  assert.equal(fresh.notes.length, 3);
+  assert.ok(fresh.notes.some((n: string) => /set_profile/.test(n) && /CV/.test(n)));
+  assert.ok(fresh.notes.some((n: string) => /sponsorship/.test(n) && /confirmedByUser/.test(n)));
+  repo.setTargetCountries(['NL']);
+  repo.setProfile({ ...FULL, needsSponsorship: true }, 'user');
+  const done = json(await call(client, 'get_search_settings'));
+  assert.equal(done.notes, undefined);
+  assert.equal(done.profile.needsSponsorship, true);
+}));
+
+test('find_jobs_for_email marks Gmail as used', () => withClient(async (client, repo) => {
+  assert.equal(repo.getSetupState().seen.gmail, null);
+  await call(client, 'find_jobs_for_email', { sender: 'a@b.c', subject: 'Hi' });
+  assert.notEqual(repo.getSetupState().seen.gmail, null);
 }));

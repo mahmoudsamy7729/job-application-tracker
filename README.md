@@ -26,6 +26,11 @@ Everything stays on your computer: `data/tracker.db` (jobs), `cvs/` (tailored CV
    claude mcp add --transport http --scope user my-tracker http://127.0.0.1:4177/mcp
    ```
 5. **Connect Gmail** in Claude (Settings → Connectors → Gmail) so Claude can read your replies.
+6. **Finish setup in the dashboard:** open <http://127.0.0.1:4177/>. The first time, it walks you through
+   uploading your CV (PDF), your job-search profile, your target countries and the connections above. For the
+   profile, say *"set up my job search"* in a Claude Code session in this folder: Claude reads your CV, fills
+   in your job titles, experience, languages and skills, and asks whether you need visa sponsorship. You can
+   change all of it later under **Settings**.
 
 ## Daily use
 
@@ -39,17 +44,18 @@ Everything stays on your computer: `data/tracker.db` (jobs), `cvs/` (tailored CV
 - **Dashboard:** open <http://127.0.0.1:4177/> — counts per status, every job with search and filters,
   and a page per job where you can change the status, add notes, open the tailored CV and see the timeline.
   It only works on this computer.
-- **Let Claude find jobs:** pick your target countries in the dashboard (**Settings** →
-  <http://127.0.0.1:4177/#/settings>), then in a Claude Code session in this folder say *"find me jobs"*
+- **Let Claude find jobs:** once setup is done (CV, profile and target countries in **Settings** →
+  <http://127.0.0.1:4177/#/settings>), say *"find me jobs"* in a Claude Code session in this folder
   or run `/job-search`. Claude searches LinkedIn in your browser (Claude in Chrome, signed in to
   LinkedIn), slowly and with a small cap so it stays close to normal browsing, for recent jobs that fit
-  your base CV, saves the good ones as *Saved* with a note on why they fit, and lists what it skipped and why. It only reads LinkedIn; it never applies or messages anyone. You can
-  override for one run: *"find Python jobs in Germany posted today"*. The fit rules are plain text in
-  `.claude/skills/job-search/SKILL.md` if you want to change them.
+  your CV and profile, saves the good ones as *Saved* with a note on why they fit, and lists what it skipped and why. It only reads LinkedIn; it never applies or messages anyone. You can
+  override for one run: *"find Python jobs in Germany posted today"*. Change what it looks for in your
+  profile (Settings); the fit rules themselves are plain text in `.claude/skills/job-search/SKILL.md`.
 - **Ask Claude where you stand:** *"Which jobs are in interview?"*, *"Which applications ghosted me?"*
   (no news for 21+ days).
 
-The first time, give Claude your CV: *"Here's my CV, save it as my base CV"* (paste the text or attach it).
+Your CV comes from the PDF you upload in the dashboard; Claude turns it into text the first time it needs it.
+You can check and fix that text under **Settings → Your CV**.
 
 ## Development
 

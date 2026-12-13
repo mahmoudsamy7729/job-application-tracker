@@ -1,13 +1,17 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { readdirSync, statSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { type JobsRepo, NotFoundError, ValidationError } from './jobs.ts';
 import { isStatus } from './status.ts';
 import { createMcpServer } from './mcp.ts';
 import { COUNTRIES } from './countries.ts';
 
-export type AppDeps = { repo: JobsRepo; cvDir: string };
+export type AppDeps = { repo: JobsRepo; cvDir: string; dataDir: string };
+
+/** The user's uploaded CV, inside dataDir. */
+export const CV_PDF_NAME = 'base-cv.pdf';
+const CV_PDF_MAX = 5 * 1024 * 1024;
 
 /**
  * Only the extension (chrome-extension://), the dashboard served by this same server, and clients
@@ -81,6 +85,26 @@ export function createApp(deps: AppDeps): express.Express {
   app.disable('x-powered-by');
   app.use(hostGuard);
   app.use(originGuard);
+  // Remember when the extension and Claude last reached us, for the setup checklist.
+  app.use((req, _res, next) => {
+    if (req.headers.origin?.startsWith('chrome-extension://')) deps.repo.markSeen('extension');
+    else if (req.method === 'POST' && req.path === '/mcp') deps.repo.markSeen('claude');
+    next();
+  });
+  // The CV upload is a raw PDF body with its own limit; everything else is JSON.
+  app.put('/api/cv', express.raw({ type: () => true, limit: CV_PDF_MAX }), (req, res) => {
+    const body = req.body as unknown;
+    if (!req.is('application/pdf') || !Buffer.isBuffer(body) || !body.subarray(0, 5).equals(Buffer.from('%PDF-'))) {
+      res.status(400).json({ error: 'the CV must be a PDF file' });
+      return;
+    }
+    mkdirSync(deps.dataDir, { recursive: true });
+    const tmp = join(deps.dataDir, `${CV_PDF_NAME}.tmp`);
+    writeFileSync(tmp, body);
+    renameSync(tmp, join(deps.dataDir, CV_PDF_NAME));
+    deps.repo.recordCvPdfUpload();
+    res.json({ ok: true, pdfAt: deps.repo.getSetupState().cvPdfAt });
+  });
   app.use(express.json({ limit: '2mb' }));
 
   // The dashboard page. Its job text comes from other websites, so scripts may only come from here.
@@ -200,6 +224,65 @@ export function createApp(deps: AppDeps): express.Express {
     res.json(settingsBody());
   });
 
+  // First-run setup: CV, profile, countries and which connections have been seen.
+  const pdfExists = () => existsSync(join(deps.dataDir, CV_PDF_NAME));
+  const setupBody = () => {
+    const s = deps.repo.getSetupState();
+    const pdf = pdfExists();
+    const text = deps.repo.getBaseCv() !== null;
+    return {
+      setupDone: s.setupDone,
+      cv: { pdf, pdfAt: pdf ? s.cvPdfAt : null, text, textAt: text ? s.cvTextAt : null },
+      profile: deps.repo.getProfile(),
+      countries: deps.repo.getTargetCountries(),
+      seen: s.seen,
+    };
+  };
+  const badRequest = (res: Response, e: unknown) => {
+    if (!(e instanceof ValidationError)) throw e;
+    res.status(400).json({ error: e.message });
+  };
+  app.get('/api/setup', (_req, res) => {
+    res.json(setupBody());
+  });
+  app.put('/api/setup', (req, res) => {
+    const b = req.body as Record<string, unknown> | null;
+    if (b?.done === true) deps.repo.setSetupDone();
+    else if (typeof b?.gmailConfirmed === 'boolean') deps.repo.setGmailConfirmed(b.gmailConfirmed);
+    else {
+      res.status(400).json({ error: 'send { done: true } or { gmailConfirmed: true|false }' });
+      return;
+    }
+    res.json(setupBody());
+  });
+  app.put('/api/profile', (req, res) => {
+    try {
+      res.json({ profile: deps.repo.setProfile(req.body, 'user') });
+    } catch (e) {
+      badRequest(res, e);
+    }
+  });
+  app.delete('/api/profile/fill', (_req, res) => {
+    res.json({ profile: deps.repo.clearInferredProfile() });
+  });
+  app.get('/api/cv', (_req, res) => {
+    res.sendFile(CV_PDF_NAME, { root: deps.dataDir, headers: { 'Content-Type': 'application/pdf', 'Cache-Control': 'no-store' } }, (err) => {
+      if (err && !res.headersSent) res.status(404).json({ error: 'no CV uploaded yet' });
+    });
+  });
+  app.get('/api/cv/text', (_req, res) => {
+    res.json({ markdown: deps.repo.getBaseCv() });
+  });
+  app.put('/api/cv/text', (req, res) => {
+    const markdown = (req.body as { markdown?: unknown } | null)?.markdown;
+    if (typeof markdown !== 'string' || !markdown.trim()) {
+      res.status(400).json({ error: 'markdown must be non-empty text' });
+      return;
+    }
+    deps.repo.setBaseCv(markdown);
+    res.json({ ok: true });
+  });
+
   // MCP, stateless: a fresh server + transport per request.
   app.post('/mcp', async (req, res) => {
     const server = createMcpServer(deps);
@@ -218,10 +301,14 @@ export function createApp(deps: AppDeps): express.Express {
   app.delete('/mcp', methodNotAllowed);
 
   // A body that is not valid JSON gets a JSON error, not express's HTML page.
-  app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
     const e = err as { type?: string; status?: number };
     if (e?.type === 'entity.parse.failed' && !res.headersSent) {
       res.status(400).json({ error: 'request body must be valid JSON' });
+      return;
+    }
+    if (e?.type === 'entity.too.large' && !res.headersSent) {
+      res.status(413).json({ error: req.path === '/api/cv' ? 'the PDF must be 5 MB or smaller' : 'request body is too large' });
       return;
     }
     next(err);

@@ -34,7 +34,7 @@ export const COUNTRIES: readonly Country[] = [
   { code: 'JP', name: 'Japan', geoId: 101355337 },
 ];
 
-export const DEFAULT_COUNTRIES: readonly string[] = ['NL', 'IE', 'CA'];
+export const DEFAULT_COUNTRIES: readonly string[] = [];
 
 /** The known codes among `codes`, once each, in COUNTRIES order. */
 export function knownCodes(codes: readonly string[]): string[] {
