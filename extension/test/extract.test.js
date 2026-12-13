@@ -50,6 +50,54 @@ test('LinkedIn job page', () => {
   assert.equal(job.source, 'linkedin');
 });
 
+// LinkedIn's 2026 layout: scrambled class names, no h1, no JSON-LD (structure copied from a live page).
+const NEW_TOP_CARD = (company, title, meta) => `
+  <div class="a1b2"><div class="c3d4"><a href="/company/x"><p class="e5f6">${company}</p></a></div>
+    <div class="g7h8" data-display-contents="true"><p class="i9j0">${title}</p></div>
+    <p class="k1l2"><span>${meta[0]}</span> · <span>${meta[1]}</span> · <span>${meta[2]}</span></p>
+    <p class="m3n4"><span>Promoted by hirer</span> · <span>No response insights available yet</span></p>
+    <div><button>Remote</button><button>Full-time</button><button>Easy Apply</button><button>Save</button></div>
+  </div>`;
+const NEW_ABOUT = `
+  <div class="o5p6"><div class="q7r8"><h2 class="s9t0">About the job</h2></div>
+    <div class="u1v2"><p>We build AI agents for banks.</p><ul><li>5+ years of Python</li><li>LLM experience</li></ul>
+    <button>… more</button></div></div>`;
+
+test('LinkedIn job view page (new layout)', () => {
+  const html = `<html><head><title>(3) Forward Deployed AI Engineer | SaxeCap | LinkedIn</title></head><body>
+    <h2>0 notifications</h2>
+    <main><div class="w3x4">${NEW_TOP_CARD('SaxeCap', 'Forward Deployed AI Engineer', ['United States', '3 months ago', 'Over 100 applicants'])}
+    <div class="y5z6"><h2>Use AI to assess how you fit</h2><p>Premium</p></div>${NEW_ABOUT}
+    <div><h2>About the company</h2><p>SaxeCap is a fund.</p></div></div></main></body></html>`;
+  const job = page(html, 'https://www.linkedin.com/jobs/view/4467296511/');
+  assert.equal(job.title, 'Forward Deployed AI Engineer');
+  assert.equal(job.company, 'SaxeCap');
+  assert.equal(job.location, 'United States');
+  assert.match(job.description, /^We build AI agents for banks\./);
+  assert.match(job.description, /• 5\+ years of Python/);
+  assert.doesNotMatch(job.description, /About the job|… more|About the company/);
+  assert.equal(job.source, 'linkedin');
+});
+
+test('LinkedIn split view before the tab title updates (new layout)', () => {
+  const html = `<html><head><title>Jobs | LinkedIn</title></head><body><main>
+    <div class="list"><ul><li><a><p>Generative AI Engineer</p></a><p>Systems Limited - Egypt</p><p>Giza (Hybrid)</p></li></ul></div>
+    <div class="pane">${NEW_TOP_CARD('Kake', 'Senior AI/LLM Engineer (Python) - Remote', ['Cairo, Egypt', 'Reposted 1 week ago', 'Over 100 applicants'])}
+    <div><h2>Determine your fit and how to stand out</h2></div>${NEW_ABOUT}</div></main></body></html>`;
+  const job = page(html, 'https://www.linkedin.com/jobs/search-results/?currentJobId=4486239988&keywords=Backend');
+  assert.equal(job.title, 'Senior AI/LLM Engineer (Python) - Remote');
+  assert.equal(job.company, 'Kake');
+  assert.equal(job.location, 'Cairo, Egypt');
+  assert.match(job.description, /^We build AI agents for banks\./);
+});
+
+test('LinkedIn tab title with a pipe inside the job title', () => {
+  const html = `<html><head><title>Engineer | Platform | Acme | LinkedIn</title></head><body></body></html>`;
+  const job = page(html, 'https://www.linkedin.com/jobs/view/1/');
+  assert.equal(job.title, 'Engineer | Platform');
+  assert.equal(job.company, 'Acme');
+});
+
 test('falls back to h1 for the title', () => {
   const job = page('<head><meta property="og:title" content="Careers | Acme"></head><body><h1>QA Engineer</h1></body>', 'https://acme.com/careers/qa');
   assert.equal(job.title, 'QA Engineer');
