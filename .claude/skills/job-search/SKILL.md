@@ -1,6 +1,6 @@
 ---
 name: job-search
-description: Find recent jobs on LinkedIn that fit the user's CV in their target countries and save them to MY-Tracker as "saved" (apply later). Use when the user says "find me jobs", "search for jobs", "look for new jobs", "/job-search", or asks for jobs in a country ("any AI jobs in Germany this week?").
+description: Find recent jobs on LinkedIn that fit the user's CV and job-search profile in their target countries and save them to MY-Tracker as "saved" (apply later). Use when the user says "find me jobs", "search for jobs", "look for new jobs", "/job-search", asks for jobs in a country ("any AI jobs in Germany this week?"), or says "set up my job search" (then only fill the profile from the CV; see Setup only).
 ---
 
 # Job search
@@ -11,7 +11,8 @@ connect, or change anything on the user's account.
 
 ## What you need
 
-- The `my-tracker` MCP server (tools `get_base_cv`, `get_search_settings`, `list_jobs`, `save_job`, `add_note`).
+- The `my-tracker` MCP server (tools `get_base_cv`, `set_base_cv`, `get_search_settings`, `set_profile`, `list_jobs`,
+  `save_job`, `add_note`).
   If those tools are missing, the local server is not running: tell the user to start it and stop.
 - A browser where the user is **signed in to LinkedIn**: Claude in Chrome (the user's Brave/Chrome). You read
   LinkedIn's normal job search the way the user would, in their session, so go slowly (see Pace and limits).
@@ -21,8 +22,8 @@ connect, or change anything on the user's account.
 
 | Input | Default |
 |---|---|
-| Countries | `get_search_settings` (chosen in the dashboard: http://127.0.0.1:4177/#/settings) |
-| Job titles (keywords) | `AI Engineer`, `Python Backend Engineer` (also good: `LLM Engineer`, `Generative AI Engineer`) |
+| Countries | `get_search_settings` `countries` (chosen in the dashboard: http://127.0.0.1:4177/#/settings) |
+| Job titles (keywords) | `get_search_settings` `profile.titles` |
 | Posted within | past week (`f_TPR=r604800`); "today" = `r86400`, "this month" = `r2592000` |
 | Jobs to save | about 5 per country |
 
@@ -31,10 +32,27 @@ change the saved settings. Their geoIds are in `get_search_settings`' `available
 list isn't supported yet, so say so. If `get_search_settings` returns no countries and the request names none,
 tell the user to pick them in the dashboard and stop.
 
+## Setup only ("set up my job search")
+
+Do step 1 below and nothing else: read the CV, fill the profile, ask the sponsorship question, and report.
+Don't open LinkedIn.
+
 ## Steps
 
-1. **Load context.** Call `get_base_cv` (if there is none, ask the user for their CV and stop),
-   `get_search_settings`, and `list_jobs` (no filter). Keep the tracked URLs so you skip jobs already saved.
+1. **Load context.** Call `get_base_cv`, `get_search_settings` and `list_jobs` (no filter), and do what they
+   ask before searching:
+   - If `get_base_cv` points to a PDF, read that file, write the CV out as faithful markdown (every fact, nothing
+     added) and save it with `set_base_cv`. If there is no CV at all, ask the user to upload it in the dashboard
+     (Settings) and stop.
+   - If the profile is empty (`get_search_settings` `notes` says so), infer it from the CV: 2–5 job titles the
+     person fits, total years of professional experience, languages, main skills, and the country they live
+     in. Save it with `set_profile` and tell the user what you filled and that they can change it in Settings.
+   - If `profile.needsSponsorship` is null, ask the user whether they need visa sponsorship in their target
+     countries, wait for the answer, and save it with `set_profile` and `confirmedByUser: true`. Never guess it.
+   - If no countries are selected and the request names none, tell the user to pick them in the dashboard and
+     stop.
+
+   Keep the tracked URLs from `list_jobs` so you skip jobs already saved.
 2. **Open one LinkedIn tab** with the search page for the first country × keyword (URL below). If LinkedIn
    shows a login page, a checkpoint, or a captcha, stop and ask the user to deal with it; never try to get past
    it yourself.
@@ -44,8 +62,9 @@ tell the user to pick them in the dashboard and stop.
    notes such as Easy Apply or Viewed; `posted` is blank on cards the user already viewed, and the job header
    has it). LinkedIn mixes in relevance, so the list is only roughly newest-first.
    Read page 2 (same URL plus `&start=25`) only if page 1 gave fewer than 3 possible fits.
-4. **Shortlist from the cards** before opening anything: drop titles that are clearly off (Staff/Principal/
-   Director/Head/Lead, Java/.NET/Go-only, data scientist, SRE, mobile, sales), drop aggregators and
+4. **Shortlist from the cards** before opening anything: drop titles far from `profile.titles` (another field
+   or another main language than `profile.skills` has), titles above the user's level (Staff/Principal/
+   Director/Head when `yearsExperience` is under 8; Lead when under 5), drop aggregators and
    re-posters when the employer is unknown (e.g. Jobgether), and drop jobs already tracked
    (URL `https://www.linkedin.com/jobs/view/<id>/`).
 5. **Read each shortlisted job** with the **job** snippet, run on the same results page (it clicks the card
@@ -62,23 +81,27 @@ tell the user to pick them in the dashboard and stop.
    **Skipped** (company, title, reason), plus one line per country with how many you looked at. End with the
    dashboard link http://127.0.0.1:4177/.
 
-## Fit rules (edit these to change what gets saved)
+## Fit rules
+
+These come from the profile (`get_search_settings` → `profile`); the user changes them in Settings.
 
 Skip when the posting says any of these:
-- **Visa / right to work:** "no visa sponsorship", "must be authorized/eligible to work in <country>",
-  "EU passport / Stamp 4", "permanent resident or citizen", "legally eligible to work in Canada".
-- **Language:** requires Dutch, French, German, or any language other than English and Arabic
-  (a posting written in Dutch/German/French usually means the language is required, so skip it).
-- **Experience:** asks 7+ years, or 5+ years for a senior/lead role. 4–5 years is fine as a stretch when the
-  stack matches well; say so in the note.
-- **Stack:** the main language is not Python (or PHP/Laravel for backend roles), or it is pure ML research /
-  model training / data science.
-- **Location:** remote roles limited to a country the user doesn't live in only count as fits when the
+- **Visa / right to work** (only if `needsSponsorship` is true): "no visa sponsorship", "must be
+  authorized/eligible to work in <country>", "EU passport / Stamp 4", "permanent resident or citizen",
+  "legally eligible to work in <country>".
+- **Language:** requires a language that isn't in `profile.languages` (a posting written in a language the
+  user doesn't have usually means it's required, so skip it).
+- **Experience:** asks more than `yearsExperience + 2` years, or more than `yearsExperience + 1` for a
+  senior/lead role. One or two years over is fine as a stretch when the skills match well; say so in the note.
+  If `yearsExperience` is null, judge from the CV.
+- **Stack:** the main language or tools aren't in `profile.skills` or the CV, or the role is a different field
+  from `profile.titles` (e.g. pure research, data science, sales).
+- **Location:** remote roles limited to a country other than `profile.livesIn` only count as fits when the
   employer is in a target country and the posting does not exclude non-residents.
 
-Keep (strong signals, in order): Python + FastAPI/Django; LLM apps (RAG, agents, tool calling, MCP,
-LangGraph, evaluation); backend with PostgreSQL/Redis/queues/Docker/AWS; legal-tech or SaaS products;
-"we sponsor visas", "relocation support", or (Netherlands) a recognised sponsor / "kennismigrant".
+Keep (strong signals): the posting's main stack matches `profile.skills` (the more, the better); the domain
+matches the CV's recent work; and, when `needsSponsorship` is true, "we sponsor visas", "relocation support",
+or a recognised sponsor (e.g. "kennismigrant" in the Netherlands).
 
 ## Snippets
 
