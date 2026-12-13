@@ -1,0 +1,48 @@
+# MY-Tracker
+
+Tracks the jobs you apply to. A Chrome extension saves the job you're looking at with one click;
+a small local server keeps them in a database on your PC and lets Claude read and update them
+(through MCP), match your Gmail replies to them, and make a tailored CV as a PDF for each job.
+
+Everything stays on your computer: `data/tracker.db` (jobs), `cvs/` (tailored CVs).
+
+## Setup (once)
+
+1. **Install dependencies** (Node 24 is required):
+   ```powershell
+   cd server; npm install
+   ```
+2. **Run the server at login** (also starts it now):
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\install-startup.ps1
+   ```
+   Check: <http://127.0.0.1:4177/api/health> shows `{"ok":true}`. Logs: `data\server.log`.
+   Remove with `-Uninstall`.
+3. **Load the extension:** open `chrome://extensions`, turn on *Developer mode*, click *Load unpacked*,
+   choose the `extension` folder, then pin *MY-Tracker* to the toolbar.
+4. **Connect Claude Code:**
+   ```powershell
+   claude mcp add --transport http --scope user my-tracker http://127.0.0.1:4177/mcp
+   ```
+5. **Connect Gmail** in Claude (Settings → Connectors → Gmail) so Claude can read your replies.
+
+## Daily use
+
+- **On a job page:** click the MY-Tracker icon → check the fields → choose *Applied already* or
+  *Apply later* → **Save**. If the server is off, the job waits in the extension (a number on the icon)
+  and is sent automatically later.
+- **Tailor a CV first:** save with *Apply later*, then ask Claude
+  *"Tailor my CV for the Acme job"*. It gives you a PDF in `cvs/`. Apply with it, then save the page
+  again with *Applied already* (or tell Claude *"I applied to the Acme job"*).
+- **Catch up on replies:** *"Check my emails from the last week and update my jobs."*
+- **See where you stand:** *"Which jobs are in interview?"*, *"Which applications ghosted me?"*
+  (no news for 21+ days).
+
+The first time, give Claude your CV: *"Here's my CV, save it as my base CV"* (paste the text or attach it).
+
+## Development
+
+```powershell
+cd server; npm test; npm run typecheck
+cd extension; npm test
+```
