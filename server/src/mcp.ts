@@ -1,6 +1,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import type { AppDeps } from './http.ts';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { type AppDeps, CV_PDF_NAME } from './http.ts';
 import type { Job } from './jobs.ts';
 import { matchJobsForEmail } from './match.ts';
 import { saveTailoredCv } from './cv.ts';
@@ -25,7 +27,15 @@ const guard = <A>(fn: (args: A) => unknown | Promise<unknown>) => async (args: A
 };
 const summary = ({ description: _d, ...rest }: Job) => rest;
 
-export function createMcpServer({ repo, cvDir }: AppDeps): McpServer {
+const SETTINGS_URL = 'http://127.0.0.1:4177/#/settings';
+const FILL_PROFILE = 'The job-search profile is empty. From the base CV, infer 2–5 job titles the person fits (from recent roles and stack), '
+  + 'total years of professional experience, the languages listed, main skills and domains, and the country they live in; call set_profile '
+  + `with them; then tell the user what you filled and that they can change it in the dashboard (Settings: ${SETTINGS_URL}).`;
+const ASK_SPONSORSHIP = 'Ask the user whether they need visa sponsorship to work in their target countries and save the answer with '
+  + 'set_profile (confirmedByUser: true). Do not guess it from the CV.';
+const PICK_COUNTRIES = `No target countries are selected. Ask the user to pick them in the dashboard: Settings → Target countries (${SETTINGS_URL}).`;
+
+export function createMcpServer({ repo, cvDir, dataDir }: AppDeps): McpServer {
   const server = new McpServer({ name: 'my-tracker', version: '0.1.0' });
   const id = z.number().int().positive().describe('Job id from list_jobs');
 
@@ -60,7 +70,10 @@ export function createMcpServer({ repo, cvDir }: AppDeps): McpServer {
   server.registerTool('find_jobs_for_email', {
     description: 'Find which tracked jobs an email is about, from its sender (e.g. "Acme Recruiting <no-reply@greenhouse.io>") and subject. Returns candidates, most recently updated first.',
     inputSchema: { sender: z.string(), subject: z.string() },
-  }, guard(({ sender, subject }) => matchJobsForEmail(repo.list(), sender, subject).map(summary)));
+  }, guard(({ sender, subject }) => {
+    repo.markSeen('gmail');
+    return matchJobsForEmail(repo.list(), sender, subject).map(summary);
+  }));
 
   server.registerTool('save_job', {
     description: "Save a job posting the user has not applied to yet, as status 'saved' (apply later). Use it for jobs you found for the user, e.g. in a job search. Give the full description text. If the link is already tracked, nothing is changed and created is false. Returns whether it was new and the job (without description).",
@@ -88,15 +101,29 @@ export function createMcpServer({ repo, cvDir }: AppDeps): McpServer {
     const selected = new Set(repo.getTargetCountries());
     const countries = COUNTRIES.filter((c) => selected.has(c.code));
     const available = [...COUNTRIES];
-    return countries.length
-      ? { countries, available }
-      : { countries, available, note: 'No target countries are selected. Ask the user to pick them in the dashboard: Settings → Search settings (http://127.0.0.1:4177/#/settings).' };
+    const profile = repo.getProfile();
+    const notes = [
+      ...(countries.length ? [] : [PICK_COUNTRIES]),
+      ...(profile.titles.length ? [] : [FILL_PROFILE]),
+      ...(profile.needsSponsorship === null ? [ASK_SPONSORSHIP] : []),
+    ];
+    return notes.length ? { countries, available, profile, notes } : { countries, available, profile };
   }));
 
   server.registerTool('get_base_cv', {
     description: "Get the user's base CV (markdown) that tailored CVs are made from.",
     inputSchema: {},
-  }, guard(() => repo.getBaseCv() ?? 'No base CV saved yet. Ask the user for it and call set_base_cv.'));
+  }, guard(() => {
+    const text = repo.getBaseCv();
+    const { cvTextAt, cvPdfAt } = repo.getSetupState();
+    const pdfPath = join(dataDir, CV_PDF_NAME);
+    // A PDF uploaded after the text was written replaces it: Claude reads the PDF and saves new text.
+    const pdfIsNewer = cvPdfAt !== null && existsSync(pdfPath) && (text === null || cvTextAt === null || cvPdfAt > cvTextAt);
+    const cv = pdfIsNewer
+      ? `The user's CV is the PDF at ${pdfPath}. Read it, write it out as faithful markdown (keep every fact, add nothing), call set_base_cv with it, then continue.`
+      : text ?? 'No base CV saved yet. Ask the user to upload it in the dashboard (Settings), or to paste it, and call set_base_cv.';
+    return repo.getProfile().titles.length ? cv : `${cv}\n\n---\n${FILL_PROFILE}`;
+  }));
 
   server.registerTool('set_base_cv', {
     description: "Save the user's base CV as markdown (replaces the previous one).",
@@ -104,6 +131,26 @@ export function createMcpServer({ repo, cvDir }: AppDeps): McpServer {
   }, guard(({ markdown }) => {
     repo.setBaseCv(markdown);
     return 'saved';
+  }));
+
+  const list = z.array(z.string());
+  server.registerTool('set_profile', {
+    description: "Save the user's job-search profile, used to pick search keywords and judge fit. Fill it from the base CV when it is "
+      + 'empty (get_search_settings says so); only the fields you give change. needsSponsorship is saved only with confirmedByUser: true, '
+      + 'after the user answered the question themselves.',
+    inputSchema: {
+      titles: list.optional().describe('2–5 job titles to search for, e.g. ["AI Engineer", "Python Developer"]'),
+      yearsExperience: z.number().int().nullable().optional().describe('Total years of professional experience'),
+      languages: list.optional().describe('Languages the user speaks, e.g. ["English", "Arabic"]'),
+      skills: list.optional().describe('Main skills, tools and domains from the CV'),
+      livesIn: z.string().optional().describe('Country the user lives in now'),
+      needsSponsorship: z.boolean().optional().describe("Whether they need visa sponsorship; only the user's own answer"),
+      confirmedByUser: z.boolean().optional().describe('true only when the user answered the sponsorship question in this chat'),
+    },
+  }, guard(({ needsSponsorship, confirmedByUser, ...rest }) => {
+    const ignore = needsSponsorship !== undefined && confirmedByUser !== true;
+    const profile = repo.setProfile(ignore || needsSponsorship === undefined ? rest : { ...rest, needsSponsorship }, 'claude');
+    return ignore ? { profile, ignored: ['needsSponsorship'] } : { profile };
   }));
 
   server.registerTool('save_tailored_cv', {
