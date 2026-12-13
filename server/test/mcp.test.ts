@@ -29,10 +29,11 @@ const call = async (client: Client, name: string, args: Record<string, unknown> 
   (await client.callTool({ name, arguments: args })) as ToolResult;
 const json = (r: ToolResult) => JSON.parse(r.content[0]!.text);
 
-test('lists the eight tools', () => withClient(async (client) => {
+test('lists the ten tools', () => withClient(async (client) => {
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map((t) => t.name).sort(), [
-    'add_note', 'find_jobs_for_email', 'get_base_cv', 'get_job', 'list_jobs', 'save_tailored_cv', 'set_base_cv', 'update_status',
+    'add_note', 'find_jobs_for_email', 'get_base_cv', 'get_job', 'get_search_settings', 'list_jobs', 'save_job',
+    'save_tailored_cv', 'set_base_cv', 'update_status',
   ]);
   for (const t of tools) assert.ok(t.description && t.description.length > 20, `${t.name} needs a description`);
 }));
@@ -78,4 +79,46 @@ test('get_job with unknown id is an error', () => withClient(async (client) => {
   const res = await call(client, 'get_job', { id: 999 });
   assert.equal(res.isError, true);
   assert.match(res.content[0]!.text, /not found/);
+}));
+
+test('save_job saves a new job for later', () => withClient(async (client, repo) => {
+  const res = await call(client, 'save_job', {
+    title: 'AI Engineer', company: 'Acme', url: 'https://www.linkedin.com/jobs/view/42/?trk=x',
+    description: 'Python, LLMs', location: 'Amsterdam, Netherlands', source: 'linkedin',
+  });
+  assert.equal(res.isError, undefined);
+  const body = json(res);
+  assert.equal(body.created, true);
+  assert.equal(body.job.status, 'saved');
+  assert.equal(body.job.description, undefined);
+  assert.equal(repo.get(body.job.id)!.description, 'Python, LLMs');
+}));
+
+test('save_job on a tracked job keeps its status', () => withClient(async (client, repo) => {
+  const { job } = repo.upsert({ title: 'AI Engineer', company: 'Acme', url: 'https://www.linkedin.com/jobs/view/42/' });
+  repo.updateStatus(job.id, 'interview');
+  const body = json(await call(client, 'save_job', { title: 'AI Engineer', company: 'Acme', url: 'https://www.linkedin.com/jobs/view/42/' }));
+  assert.equal(body.created, false);
+  assert.equal(body.job.status, 'interview');
+}));
+
+test('save_job refuses a bad url', () => withClient(async (client, repo) => {
+  const res = await call(client, 'save_job', { title: 'AI Engineer', company: 'Acme', url: 'not a link' });
+  assert.equal(res.isError, true);
+  assert.equal(repo.list().length, 0);
+}));
+
+test('get_search_settings returns the target countries with LinkedIn ids', () => withClient(async (client, repo) => {
+  const first = json(await call(client, 'get_search_settings'));
+  assert.deepEqual(first.countries, [
+    { code: 'NL', name: 'Netherlands', geoId: 102890719 },
+    { code: 'IE', name: 'Ireland', geoId: 104738515 },
+    { code: 'CA', name: 'Canada', geoId: 101174742 },
+  ]);
+  repo.setTargetCountries(['DE']);
+  assert.deepEqual(json(await call(client, 'get_search_settings')).countries, [{ code: 'DE', name: 'Germany', geoId: 101282230 }]);
+  repo.setTargetCountries([]);
+  const empty = json(await call(client, 'get_search_settings'));
+  assert.deepEqual(empty.countries, []);
+  assert.match(empty.note, /Search settings/);
 }));

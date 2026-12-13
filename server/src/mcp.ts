@@ -5,6 +5,7 @@ import type { Job } from './jobs.ts';
 import { matchJobsForEmail } from './match.ts';
 import { saveTailoredCv } from './cv.ts';
 import { STATUSES } from './status.ts';
+import { COUNTRIES } from './countries.ts';
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
 
@@ -60,6 +61,33 @@ export function createMcpServer({ repo, cvDir }: AppDeps): McpServer {
     description: 'Find which tracked jobs an email is about, from its sender (e.g. "Acme Recruiting <no-reply@greenhouse.io>") and subject. Returns candidates, most recently updated first.',
     inputSchema: { sender: z.string(), subject: z.string() },
   }, guard(({ sender, subject }) => matchJobsForEmail(repo.list(), sender, subject).map(summary)));
+
+  server.registerTool('save_job', {
+    description: "Save a job posting the user has not applied to yet, as status 'saved' (apply later). Use it for jobs you found for the user, e.g. in a job search. Give the full description text. If the link is already tracked, its details are updated and its status is kept. Returns whether it was new and the job (without description).",
+    inputSchema: {
+      title: z.string().min(1),
+      company: z.string().min(1),
+      url: z.string().min(1).describe('Link to the posting, e.g. https://www.linkedin.com/jobs/view/<id>/'),
+      description: z.string().optional(),
+      location: z.string().optional(),
+      source: z.string().optional().describe("Where it was found, e.g. 'linkedin'"),
+      applied: z.boolean().optional().describe('true only if the user already applied; default false'),
+    },
+  }, guard((args) => {
+    const { job, created } = repo.upsert({ ...args, applied: args.applied ?? false });
+    return { created, job: summary(job) };
+  }));
+
+  server.registerTool('get_search_settings', {
+    description: "Get the countries the user wants to find jobs in (chosen in the dashboard's Search settings), each with its LinkedIn geoId for search links like https://www.linkedin.com/jobs/search/?keywords=AI%20Engineer&geoId=<geoId>&f_TPR=r604800&sortBy=DD",
+    inputSchema: {},
+  }, guard(() => {
+    const selected = new Set(repo.getTargetCountries());
+    const countries = COUNTRIES.filter((c) => selected.has(c.code));
+    return countries.length
+      ? { countries }
+      : { countries, note: 'No target countries are selected. Ask the user to pick them in the dashboard: Settings → Search settings (http://127.0.0.1:4177/#/settings).' };
+  }));
 
   server.registerTool('get_base_cv', {
     description: "Get the user's base CV (markdown) that tailored CVs are made from.",
