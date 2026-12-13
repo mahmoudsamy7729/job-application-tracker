@@ -37,7 +37,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px;
   font-size: 12px; font-weight: 500; background: var(--saved-bg); color: var(--saved-fg);
 }
-.server-status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.server-status::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .server-status.ok { background: var(--offer-bg); color: var(--offer-fg); }
 .server-status.down { background: var(--rejected-bg); color: var(--rejected-fg); }
 
@@ -54,7 +54,7 @@ h1 { font-size: 26px; font-weight: 600; margin: 0; line-height: 1.3; }
 .stat:hover { border-color: #C9CED6; }
 .stat[aria-pressed="true"] { border: 2px solid var(--brand); padding: 13px 15px; }
 .stat-label { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; font-weight: 500; }
-.stat-label::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--dot, var(--brand)); }
+.stat-label::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--dot, var(--brand)); }
 .stat-count { font-size: 28px; font-weight: 600; line-height: 1.2; }
 
 /* Cards */
@@ -64,8 +64,8 @@ h1 { font-size: 26px; font-weight: 600; margin: 0; line-height: 1.3; }
 
 /* Jobs table */
 .table { overflow: hidden; }
-.toolbar { display: flex; gap: 12px; padding: 16px 20px; align-items: center; }
-.search { flex: 1; position: relative; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 12px; padding: 16px 20px; align-items: center; }
+.search { flex: 1 1 260px; position: relative; }
 .search svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); pointer-events: none; }
 .search input[type="search"] { width: 100%; padding: 8px 12px 8px 36px; }
 input[type="search"], select, textarea {
@@ -97,7 +97,7 @@ select { padding-right: 32px; appearance: none; cursor: pointer;
   display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
   font-size: 12px; font-weight: 500; white-space: nowrap; color: var(--fg); background: var(--bg);
 }
-.pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--fg); }
+.pill::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--fg); }
 .pill.ghosted { border: 1px dashed var(--border); }
 .s-saved { --fg: var(--saved-fg); --bg: var(--saved-bg); --dot: var(--saved-fg); }
 .s-applied { --fg: var(--applied-fg); --bg: var(--applied-bg); --dot: var(--applied-fg); }
@@ -153,7 +153,7 @@ textarea { width: 100%; min-height: 76px; resize: vertical; background: var(--bg
 
 @media (max-width: 1100px) {
   .topbar, .content { padding-left: 24px; padding-right: 24px; }
-  .stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .stats { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
   .columns { grid-template-columns: 1fr; }
   .title-block { flex-direction: column; align-items: flex-start; }
 }
