@@ -1,0 +1,191 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { displayStatus, type DisplayStatus, type Status } from './status.ts';
+import { normalizeUrl } from './url.ts';
+
+export type JobInput = {
+  title: string;
+  company: string;
+  url: string;
+  description?: string;
+  source?: string;
+  location?: string;
+  /** default true; false = "apply later" (status `saved`) */
+  applied?: boolean;
+};
+
+export type Job = {
+  id: number;
+  title: string;
+  company: string;
+  url: string;
+  description: string;
+  source: string | null;
+  location: string | null;
+  status: Status;
+  displayStatus: DisplayStatus;
+  createdAt: string;
+  appliedAt: string | null;
+  updatedAt: string;
+  lastActivityAt: string;
+};
+
+export type EventType = 'status_change' | 'note' | 'email' | 'cv';
+export type JobEvent = { id: number; jobId: number; at: string; type: EventType; text: string };
+export type JobFilter = { status?: DisplayStatus; company?: string; search?: string };
+
+export class NotFoundError extends Error {}
+export class ValidationError extends Error {}
+
+export type JobsRepo = {
+  upsert(input: JobInput): { job: Job; created: boolean };
+  list(filter?: JobFilter): Job[];
+  get(id: number): (Job & { events: JobEvent[] }) | undefined;
+  updateStatus(id: number, status: Status, note?: string): Job;
+  addEvent(id: number, type: EventType, text: string): JobEvent;
+  getBaseCv(): string | null;
+  setBaseCv(markdown: string): void;
+};
+
+type JobRow = {
+  id: number; title: string; company: string; url: string; description: string; source: string | null;
+  location: string | null; status: Status; created_at: string; applied_at: string | null; updated_at: string;
+  last_event_at: string | null;
+};
+type EventRow = { id: number; job_id: number; at: string; type: EventType; text: string };
+
+const SELECT_JOB = `
+  SELECT j.*, (SELECT MAX(at) FROM events e WHERE e.job_id = j.id) AS last_event_at
+  FROM jobs j`;
+
+export function createJobsRepo(db: DatabaseSync, clock: () => Date = () => new Date()): JobsRepo {
+  const nowIso = () => clock().toISOString();
+
+  function toJob(row: JobRow): Job {
+    const base = row.applied_at ?? row.created_at;
+    const last = row.last_event_at && row.last_event_at > base ? row.last_event_at : base;
+    return {
+      id: row.id,
+      title: row.title,
+      company: row.company,
+      url: row.url,
+      description: row.description,
+      source: row.source,
+      location: row.location,
+      status: row.status,
+      displayStatus: displayStatus(row.status, new Date(last), clock()),
+      createdAt: row.created_at,
+      appliedAt: row.applied_at,
+      updatedAt: row.updated_at,
+      lastActivityAt: last,
+    };
+  }
+
+  function row(id: number): JobRow | undefined {
+    return db.prepare(`${SELECT_JOB} WHERE j.id = ?`).get(id) as JobRow | undefined;
+  }
+
+  function mustGet(id: number): Job {
+    const r = row(id);
+    if (!r) throw new NotFoundError(`job ${id} not found`);
+    return toJob(r);
+  }
+
+  function insertEvent(jobId: number, type: EventType, text: string, at: string): JobEvent {
+    const res = db.prepare('INSERT INTO events (job_id, at, type, text) VALUES (?, ?, ?, ?)').run(jobId, at, type, text);
+    return { id: Number(res.lastInsertRowid), jobId, at, type, text };
+  }
+
+  function changeStatus(job: Job, status: Status, note: string | undefined, at: string): void {
+    const appliedAt = job.appliedAt ?? (status === 'applied' ? at : null);
+    db.prepare('UPDATE jobs SET status = ?, applied_at = ?, updated_at = ? WHERE id = ?').run(status, appliedAt, at, job.id);
+    insertEvent(job.id, 'status_change', `${job.status} → ${status}${note ? `: ${note}` : ''}`, at);
+  }
+
+  function transaction<T>(fn: () => T): T {
+    db.exec('BEGIN');
+    try {
+      const out = fn();
+      db.exec('COMMIT');
+      return out;
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+
+  return {
+    upsert(input) {
+      const title = input.title?.trim() ?? '';
+      const company = input.company?.trim() ?? '';
+      if (!title) throw new ValidationError('title is required');
+      if (!company) throw new ValidationError('company is required');
+      let url: string;
+      try {
+        url = normalizeUrl(input.url ?? '');
+      } catch {
+        throw new ValidationError('url must be an http(s) link');
+      }
+      const applied = input.applied !== false;
+      const description = input.description?.trim() ?? '';
+      const source = input.source?.trim() || null;
+      const location = input.location?.trim() || null;
+      const at = nowIso();
+
+      return transaction(() => {
+        const existing = db.prepare('SELECT id FROM jobs WHERE url = ?').get(url) as { id: number } | undefined;
+        if (!existing) {
+          const res = db
+            .prepare(`INSERT INTO jobs (title, company, url, description, source, location, status, created_at, applied_at, updated_at)
+                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+            .run(title, company, url, description, source, location, applied ? 'applied' : 'saved', at, applied ? at : null, at);
+          return { job: mustGet(Number(res.lastInsertRowid)), created: true };
+        }
+        db.prepare(`UPDATE jobs SET title = ?, company = ?, description = CASE WHEN ? = '' THEN description ELSE ? END,
+                    source = COALESCE(?, source), location = COALESCE(?, location), updated_at = ? WHERE id = ?`)
+          .run(title, company, description, description, source, location, at, existing.id);
+        const job = mustGet(existing.id);
+        if (applied && job.status === 'saved') changeStatus(job, 'applied', undefined, at);
+        return { job: mustGet(existing.id), created: false };
+      });
+    },
+
+    list(filter = {}) {
+      const rows = db.prepare(`${SELECT_JOB} ORDER BY j.created_at DESC, j.id DESC`).all() as JobRow[];
+      const company = filter.company?.toLowerCase();
+      const search = filter.search?.toLowerCase();
+      return rows.map(toJob).filter((j) =>
+        (!filter.status || j.displayStatus === filter.status) &&
+        (!company || j.company.toLowerCase().includes(company)) &&
+        (!search || `${j.title}\n${j.company}\n${j.description}`.toLowerCase().includes(search)));
+    },
+
+    get(id) {
+      const r = row(id);
+      if (!r) return undefined;
+      const events = (db.prepare('SELECT * FROM events WHERE job_id = ? ORDER BY at, id').all(id) as EventRow[])
+        .map((e) => ({ id: e.id, jobId: e.job_id, at: e.at, type: e.type, text: e.text }));
+      return { ...toJob(r), events };
+    },
+
+    updateStatus(id, status, note) {
+      return transaction(() => {
+        changeStatus(mustGet(id), status, note?.trim() || undefined, nowIso());
+        return mustGet(id);
+      });
+    },
+
+    addEvent(id, type, text) {
+      mustGet(id);
+      return insertEvent(id, type, text, nowIso());
+    },
+
+    getBaseCv() {
+      const r = db.prepare('SELECT markdown FROM base_cv WHERE id = 1').get() as { markdown: string } | undefined;
+      return r?.markdown ?? null;
+    },
+
+    setBaseCv(markdown) {
+      db.prepare('INSERT INTO base_cv (id, markdown) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET markdown = excluded.markdown').run(markdown);
+    },
+  };
+}

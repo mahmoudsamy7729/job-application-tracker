@@ -1,0 +1,39 @@
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS jobs (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  title       TEXT NOT NULL,
+  company     TEXT NOT NULL,
+  url         TEXT NOT NULL UNIQUE,
+  description TEXT NOT NULL DEFAULT '',
+  source      TEXT,
+  location    TEXT,
+  status      TEXT NOT NULL,
+  created_at  TEXT NOT NULL,
+  applied_at  TEXT,
+  updated_at  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS events (
+  id     INTEGER PRIMARY KEY AUTOINCREMENT,
+  job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  at     TEXT NOT NULL,
+  type   TEXT NOT NULL,
+  text   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS events_job ON events(job_id);
+CREATE TABLE IF NOT EXISTS base_cv (
+  id       INTEGER PRIMARY KEY CHECK (id = 1),
+  markdown TEXT NOT NULL
+);
+`;
+
+export function openDb(path: string): DatabaseSync {
+  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+  const db = new DatabaseSync(path);
+  db.exec('PRAGMA foreign_keys = ON;');
+  db.exec(SCHEMA);
+  return db;
+}
