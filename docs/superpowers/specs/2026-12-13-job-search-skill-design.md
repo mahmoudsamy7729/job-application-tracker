@@ -63,3 +63,17 @@ chosen in the dashboard, so the user changes them without editing files.
 
 The settings page layout (it follows the dashboard's existing cards and tokens), wording of tool
 descriptions, and the report format.
+
+## Change after testing (2026-12-13): read the signed-in search, not the guest pages
+
+The first version read LinkedIn's guest endpoints (`/jobs-guest/...`). Testing showed two problems:
+cookie-less guest requests hit HTTP 429 after about three postings and stayed blocked for minutes, and the
+guest search returns 10 results a page against 25 (and "99+" in total) on the signed-in search. A comparison
+of "AI Engineer" in the Netherlands, past week, found 21 of 25 signed-in results missing from the guest page
+that could be read before the block.
+
+The skill now reads the user's normal signed-in search page (`/jobs/search-results/`) in their browser: the
+cards from the results list, and each job's full description from the job pane after clicking its card.
+Because this runs in the user's session, it is slow and capped (about 15 jobs opened per country, 40 per run,
+5–10 seconds between calls) and stops at the first login wall, checkpoint, captcha or "unusual activity"
+page. The user accepted the account risk that comes with automating a signed-in session.

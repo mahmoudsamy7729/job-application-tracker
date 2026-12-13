@@ -41,9 +41,9 @@ Everything stays on your computer: `data/tracker.db` (jobs), `cvs/` (tailored CV
   It only works on this computer.
 - **Let Claude find jobs:** pick your target countries in the dashboard (**Settings** →
   <http://127.0.0.1:4177/#/settings>), then in a Claude Code session in this folder say *"find me jobs"*
-  or run `/job-search`. Claude searches LinkedIn's public job pages from your browser (Claude in Chrome; no
-  LinkedIn sign-in needed) for recent jobs that fit your base CV, saves the good ones as *Saved* with a note on why they fit, and
-  lists what it skipped and why. It only reads LinkedIn; it never applies or messages anyone. You can
+  or run `/job-search`. Claude searches LinkedIn in your browser (Claude in Chrome, signed in to
+  LinkedIn), slowly and with a small cap so it stays close to normal browsing, for recent jobs that fit
+  your base CV, saves the good ones as *Saved* with a note on why they fit, and lists what it skipped and why. It only reads LinkedIn; it never applies or messages anyone. You can
   override for one run: *"find Python jobs in Germany posted today"*. The fit rules are plain text in
   `.claude/skills/job-search/SKILL.md` if you want to change them.
 - **Ask Claude where you stand:** *"Which jobs are in interview?"*, *"Which applications ghosted me?"*

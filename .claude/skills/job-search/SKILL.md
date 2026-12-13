@@ -13,8 +13,9 @@ connect, or change anything on the user's account.
 
 - The `my-tracker` MCP server (tools `get_base_cv`, `get_search_settings`, `list_jobs`, `save_job`, `add_note`).
   If those tools are missing, the local server is not running: tell the user to start it and stop.
-- A browser: Claude in Chrome (the user's Brave/Chrome). LinkedIn sign-in is not needed: the snippets
-  read LinkedIn's public job pages without the user's cookies. If no browser tool is connected, say so and stop.
+- A browser where the user is **signed in to LinkedIn**: Claude in Chrome (the user's Brave/Chrome). You read
+  LinkedIn's normal job search the way the user would, in their session, so go slowly (see Pace and limits).
+  If no browser tool is connected, say so and stop. Never sign in for the user or type their password.
 
 ## Inputs (the request may override any of these for this run only)
 
@@ -34,20 +35,26 @@ tell the user to pick them in the dashboard and stop.
 
 1. **Load context.** Call `get_base_cv` (if there is none, ask the user for their CV and stop),
    `get_search_settings`, and `list_jobs` (no filter). Keep the tracked URLs so you skip jobs already saved.
-2. **Open one LinkedIn tab** in the browser at `https://www.linkedin.com/jobs/`. If LinkedIn shows a login
-   page, a checkpoint, or a captcha, stop and ask the user to deal with it; never try to get past it yourself.
-3. **Search each country × keyword** by running the search snippet below in that tab. It returns up to
-   10 cards (id, title, company, location, posted date) per page, newest first. Read page 2 (`start=10`) only
-   if page 1 gave fewer than 3 possible fits.
+2. **Open one LinkedIn tab** with the search page for the first country × keyword (URL below). If LinkedIn
+   shows a login page, a checkpoint, or a captcha, stop and ask the user to deal with it; never try to get past
+   it yourself.
+3. **Search each country × keyword.** Navigate the tab to
+   `https://www.linkedin.com/jobs/search-results/?keywords=<keyword, URL-encoded>&geoId=<geoId>&f_TPR=r604800&sortBy=DD`
+   and run the **cards** snippet: it returns the 25 cards on that page (id, title, company, location, posted,
+   notes such as Easy Apply or Viewed; `posted` is blank on cards the user already viewed, and the job header
+   has it). LinkedIn mixes in relevance, so the list is only roughly newest-first.
+   Read page 2 (same URL plus `&start=25`) only if page 1 gave fewer than 3 possible fits.
 4. **Shortlist from the cards** before opening anything: drop titles that are clearly off (Staff/Principal/
    Director/Head/Lead, Java/.NET/Go-only, data scientist, SRE, mobile, sales), drop aggregators and
    re-posters when the employer is unknown (e.g. Jobgether), and drop jobs already tracked
    (URL `https://www.linkedin.com/jobs/view/<id>/`).
-5. **Read each shortlisted job** with the posting snippet (description, seniority, employment type) and judge
-   it against the CV with the fit rules below. Read at most 3 postings per snippet call (see Pace and limits).
+5. **Read each shortlisted job** with the **job** snippet, run on the same results page (it clicks the card
+   and reads the job pane: header lines with place, posted date, applicants, workplace and type, plus the
+   full description). Judge it against the CV with the fit rules below. At most 2 jobs per snippet call.
 6. **Save each fit** with `save_job`:
    `{ title, company, url: "https://www.linkedin.com/jobs/view/<id>/", description, location, source: "linkedin" }`
-   (leave `applied` out: it defaults to false = saved). `description` is the posting snippet's
+   (leave `applied` out: it defaults to false = saved). `location` is the header's place (before the first
+   `·`). `description` is the job snippet's
    `descriptionParts` joined with no separator (`parts.join('')`), copied exactly: don't summarise it,
    because tailored CVs are written from it. Then `add_note` on the returned job id:
    `Why it fits: <2–3 short points tying the job to the CV>. Watch out: <gap, e.g. asks 5 years, you have 3>.`
@@ -75,77 +82,105 @@ LangGraph, evaluation); backend with PostgreSQL/Redis/queues/Docker/AWS; legal-t
 
 ## Snippets
 
-Run these with the browser's JavaScript tool **in the linkedin.com tab**. They read LinkedIn's public job
-pages (the ones logged-out visitors see) with `credentials: 'omit'`, so the requests carry none of the
-user's cookies and aren't tied to their account. Keep each call under ~40 seconds.
+Run these with the browser's JavaScript tool in the LinkedIn tab, on a search results page. Each call stays
+well under the tool's ~45-second limit. Don't return URLs with query strings from page scripts: the tool
+blanks them out; use job ids.
 
-**`blocked` in a result means LinkedIn refused (429 = too many requests, or a redirect to a login or
-checkpoint page). Stop the whole run there:** save nothing more, don't retry, and tell the user what you
-got through and that they can run it again later.
+**`blocked` in a result means LinkedIn put up a login page, a checkpoint or a security check. Stop the whole
+run there:** save nothing more, don't retry, tell the user what you got through, and ask them to look at the
+tab. Do the same if a snippet suddenly finds no cards on a page that should have them.
 
-Search (returns up to 10 cards, or `{ blocked }`):
+Cards (all cards on the current results page):
 
 ```js
 await (async () => {
-  const q = { keywords: 'AI Engineer', geoId: 102890719, f_TPR: 'r604800', sortBy: 'DD', start: 0 };
-  const r = await fetch('/jobs-guest/jobs/api/seeMoreJobPostings/search?' + new URLSearchParams(q), { credentials: 'omit' });
-  if (!r.ok || r.redirected) return { blocked: r.status, url: r.url };
-  const html = await r.text();
-  const decode = (s) => s.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
-    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
-    .replace(/&(quot|apos|nbsp|lt|gt|amp);/g, (_, n) => ({ quot: '"', apos: "'", nbsp: ' ', lt: '<', gt: '>', amp: '&' })[n]);
-  const text = (s) => decode((s ?? '').replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
-  return html.split(/<li[\s>]/).slice(1).map((card) => ({
-    id: card.match(/urn:li:jobPosting:(\d+)/)?.[1],
-    title: text(card.match(/base-search-card__title[^>]*>([\s\S]*?)<\/h3>/)?.[1]),
-    company: text(card.match(/base-search-card__subtitle[^>]*>([\s\S]*?)<\/h4>/)?.[1]),
-    location: text(card.match(/job-search-card__location[^>]*>([\s\S]*?)<\/span>/)?.[1]),
-    posted: card.match(/<time[^>]*datetime="([^"]+)"/)?.[1],
-  })).filter((c) => c.id);
+  const blocked = () => /\/(checkpoint|authwall|login|uas)\b/.test(location.pathname) || /unusual activity|security verification|let's do a quick security check/i.test(document.body.innerText.slice(0, 3000));
+  const sel = 'div[role="button"][componentkey^="job-card-component-ref-"]';
+  for (let t = 0; t < 20 && !document.querySelector(sel); t++) { if (blocked()) break; await new Promise((r) => setTimeout(r, 500)); }
+  if (blocked()) return { blocked: location.pathname };
+  const first = document.querySelector(sel);
+  if (!first) return { cards: [], note: 'no job cards on this page' };
+  const cards = new Map();
+  const grab = () => document.querySelectorAll(sel).forEach((el) => {
+    let lines = el.innerText.replace(/&amp;/g, '&').split('\n').map((s) => s.trim()).filter(Boolean);
+    if (lines.length > 2 && lines[0].includes(lines[1])) lines = lines.slice(1); // hidden label line: "<title> (Verified job)"
+    if (lines.length < 3) return;
+    cards.set(el.getAttribute('componentkey').replace('job-card-component-ref-', ''), {
+      title: lines[0], company: lines[1], location: lines[2],
+      posted: lines.find((l) => /\bago$/.test(l) && !/^Posted/.test(l)) ?? '',
+      notes: lines.slice(3).filter((l) => /Easy Apply|Promoted|Viewed|Applied|applicants?|connection/i.test(l)).join(', '),
+    });
+  });
+  let box = first;
+  while (box && !(box.scrollHeight > box.clientHeight + 50 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+  for (let i = 0; i < 14; i++) { grab(); if (box) box.scrollTop += 450; await new Promise((r) => setTimeout(r, 700)); }
+  grab();
+  return {
+    results: document.body.innerText.match(/[\d,+]+ results?/i)?.[0] ?? '',
+    cards: [...cards].map(([id, c]) => ({ id, ...c })),
+  };
 })();
 ```
 
-Posting (details of up to 3 jobs; stops at the first `blocked`):
+Job (up to 2 jobs from the current results page; set `ids`):
 
 ```js
 await (async () => {
   const ids = ['4501749086'];
-  const decode = (s) => s.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
-    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
-    .replace(/&(quot|apos|nbsp|lt|gt|amp);/g, (_, n) => ({ quot: '"', apos: "'", nbsp: ' ', lt: '<', gt: '>', amp: '&' })[n]);
-  const text = (s) => decode((s ?? '').replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
-  const body = (s) => decode(s.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|li|ul|ol|h\d)>/gi, '\n')
-    .replace(/<li[^>]*>/gi, '• ').replace(/<[^>]+>/g, '')).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  const blocked = () => /\/(checkpoint|authwall|login|uas)\b/.test(location.pathname) || /unusual activity|security verification|let's do a quick security check/i.test(document.body.innerText.slice(0, 3000));
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const out = [];
   for (const id of ids) {
-    const r = await fetch(`/jobs-guest/jobs/api/jobPosting/${id}`, { credentials: 'omit' });
-    if (!r.ok || r.redirected) { out.push({ id, blocked: r.status, url: r.url }); break; }
-    const ph = await r.text();
-    const m1 = (re) => text(ph.match(re)?.[1]);
+    if (blocked()) { out.push({ id, blocked: location.pathname }); break; }
+    const card = document.querySelector(`div[role="button"][componentkey="job-card-component-ref-${id}"]`);
+    if (!card) { out.push({ id, missing: 'not on this results page' }); continue; }
+    let lines = card.innerText.replace(/&amp;/g, '&').split('\n').map((s) => s.trim()).filter(Boolean);
+    if (lines.length > 2 && lines[0].includes(lines[1])) lines = lines.slice(1);
+    const title = lines[0];
+    card.scrollIntoView({ block: 'center' });
+    await sleep(600);
+    card.click();
+    let heading;
+    for (let t = 0; t < 24 && !heading; t++) {
+      await sleep(500);
+      if (new URLSearchParams(location.search).get('currentJobId') !== id) continue; // the pane lags behind the click
+      heading = [...document.querySelectorAll('h2, h3')].find((e) => /^About the job$/i.test(e.innerText.trim()));
+    }
+    if (!heading) { out.push({ id, missing: 'job pane did not load' }); continue; }
+    let section = heading.parentElement;
+    while (section && section.innerText.length < 300) section = section.parentElement;
+    const more = [...section.querySelectorAll('button')].find((b) => /more$/i.test(b.innerText.trim()));
+    if (more) { more.click(); await sleep(500); }
+    let pane = section;
+    while (pane.parentElement && !/\bApply\b|\bSave\b/.test(pane.innerText.slice(0, pane.innerText.indexOf('About the job')))) pane = pane.parentElement;
+    const header = pane.innerText.slice(0, pane.innerText.indexOf('About the job')).split('\n').map((s) => s.trim()).filter(Boolean);
+    if (!header.some((l) => l.includes(title))) { out.push({ id, missing: 'job pane shows another job' }); continue; }
+    const description = section.innerText.replace(/^About the job\s*/, '').replace(/\s*…\s*more\s*$/, '')
+      .replace(/\n*(Benefits found in job post|Set alert for similar jobs|See more jobs like this)[\s\S]*$/, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
     out.push({
       id, url: `https://www.linkedin.com/jobs/view/${id}/`,
-      title: m1(/top-card-layout__title[^>]*>([\s\S]*?)<\/h\d>/), company: m1(/topcard__org-name-link[^>]*>([\s\S]*?)<\/a>/),
-      location: m1(/topcard__flavor topcard__flavor--bullet"[^>]*>([\s\S]*?)<\/span>/), posted: m1(/posted-time-ago__text[^>]*>([\s\S]*?)<\/span>/),
-      criteria: [...ph.matchAll(/job-criteria-subheader[^>]*>([\s\S]*?)<\/h3>\s*<span[^>]*>([\s\S]*?)<\/span>/g)].map((x) => `${text(x[1])}: ${text(x[2])}`),
+      header: header.filter((l) => !/^(Apply|Save|Easy Apply|Share|Show more options|Show match details)$|^Your profile/i.test(l)).slice(0, 6),
       // The browser tool cuts any string longer than ~1500 characters, so the text comes back in parts.
-      descriptionParts: body(ph.match(/show-more-less-html__markup[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? '').match(/[\s\S]{1,1000}/g) ?? [],
+      descriptionParts: description.match(/[\s\S]{1,1000}/g) ?? [],
     });
-    await new Promise((res) => setTimeout(res, 4000));
+    await sleep(4000 + Math.random() * 3000);
   }
   return out;
 })();
 ```
 
-Never save a job whose `descriptionParts` is empty: read it again later or skip it.
+Never save a job whose `descriptionParts` is empty, or that came back `missing`: read it again or skip it.
+Two cards can carry the same posting (e.g. Sogeti and its parent Capgemini); judge it once.
 
-If these return nothing (LinkedIn changed its pages), fall back to opening
-`https://www.linkedin.com/jobs/search/?keywords=<kw>&geoId=<geoId>&f_TPR=r604800&sortBy=DD` and
-`https://www.linkedin.com/jobs/view/<id>/` and reading the "About the job" section; tell the user the
-snippets need updating.
+If the cards snippet finds nothing on a page that shows jobs, LinkedIn changed its page: read the page with the
+browser's page-text tool instead, and tell the user the snippets need updating.
 
 ## Pace and limits
 
-- One LinkedIn tab, at most 3 postings per call, about 10 seconds between calls, and no more than about
-  40 requests per run. LinkedIn throttles cookie-less requests quickly, so fewer, slower reads go further.
-- Stop at once on `blocked`, a login wall, checkpoint, or captcha and tell the user; do not retry.
+- One LinkedIn tab. Wait about 5–10 seconds between snippet calls and between page loads; the job snippet
+  already pauses 4–7 seconds between jobs.
+- At most 2 results pages per country × keyword, about 15 jobs opened per country, and about 40 jobs opened
+  per run. These limits keep the run close to how a person browses; don't raise them on your own.
+- Stop at once on `blocked`, a login wall, checkpoint, captcha, or an "unusual activity" message and tell the
+  user; do not retry.
 - Close the tab when you're done.
