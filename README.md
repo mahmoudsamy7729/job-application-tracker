@@ -20,7 +20,8 @@ Everything stays on your computer: `data/tracker.db` (jobs), `cvs/` (tailored CV
    Remove with `-Uninstall`.
 3. **Load the extension:** open `chrome://extensions`, turn on *Developer mode*, click *Load unpacked*,
    choose the `extension` folder, then pin *MY-Tracker* to the toolbar.
-4. **Connect Claude Code:**
+4. **Connect Claude Code:** open a Claude Code session in this folder. `.mcp.json` registers
+   `my-tracker`; approve it when asked. To have it in every folder instead (needs the `claude` CLI):
    ```powershell
    claude mcp add --transport http --scope user my-tracker http://127.0.0.1:4177/mcp
    ```
