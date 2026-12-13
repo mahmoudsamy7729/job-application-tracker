@@ -24,6 +24,6 @@ export function normalizeUrl(raw: string): string {
 function linkedinJobId(url: URL): string | null {
   const fromParam = url.searchParams.get('currentJobId');
   if (fromParam && /^\d+$/.test(fromParam)) return fromParam;
-  const m = url.pathname.match(/\/jobs\/view\/(?:[^/]*?-)?(\d+)\/?$/);
+  const m = url.pathname.match(/\/jobs\/view\/(?:[^/]*?-)?(\d+)(?:\/|$)/);
   return m ? m[1]! : null;
 }

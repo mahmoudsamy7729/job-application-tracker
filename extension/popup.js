@@ -11,8 +11,20 @@ function showPending(n) {
   void updateBadge(n);
 }
 
+function isWebUrl(value) {
+  try {
+    const u = new URL(value.trim());
+    return u.protocol === 'http:' || u.protocol === 'https:';
+  } catch (_) {
+    return false;
+  }
+}
+
+// The server rejects these too; checking here means a job saved offline can't be dropped later as invalid.
 function refreshSaveButton() {
-  $('save').disabled = !($('title').value.trim() && $('company').value.trim());
+  const urlOk = isWebUrl($('url').value);
+  $('url').setCustomValidity(urlOk ? '' : 'Needs a web link (http or https)');
+  $('save').disabled = !($('title').value.trim() && $('company').value.trim() && urlOk);
 }
 
 async function readActiveTab() {
@@ -32,12 +44,14 @@ async function readActiveTab() {
 }
 
 async function init() {
-  showPending(await queue.flush());
   const job = await readActiveTab();
   for (const f of fields) $(f).value = job[f] || '';
   $('form').dataset.source = job.source || '';
   refreshSaveButton();
   (job.title ? $('save') : $('title')).focus();
+  // Send anything left from earlier without holding up the form.
+  queue.pending().then(showPending);
+  queue.flush().then(showPending);
 }
 
 $('form').addEventListener('input', refreshSaveButton);

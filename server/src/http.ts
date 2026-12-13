@@ -16,9 +16,22 @@ function originGuard(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
+const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+/** Blocks DNS rebinding: a page on evil.example resolved to 127.0.0.1 still sends Host: evil.example. */
+function hostGuard(req: Request, res: Response, next: NextFunction) {
+  const host = (req.headers.host ?? '').toLowerCase().replace(/:\d+$/, '');
+  if (!LOCAL_HOSTS.has(host)) {
+    res.status(403).json({ error: 'forbidden host' });
+    return;
+  }
+  next();
+}
+
 export function createApp(deps: AppDeps): express.Express {
   const app = express();
   app.disable('x-powered-by');
+  app.use(hostGuard);
   app.use(originGuard);
   app.use(express.json({ limit: '2mb' }));
 

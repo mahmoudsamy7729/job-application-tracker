@@ -18,6 +18,10 @@ test('linkedin job view with slug in path', () => {
   assert.equal(normalizeUrl('https://eg.linkedin.com/jobs/view/backend-engineer-at-acme-123'), canon);
 });
 
+test('linkedin apply-flow url maps to the job view', () => {
+  assert.equal(normalizeUrl('https://www.linkedin.com/jobs/view/123/apply/?openSDUIApplyFlow=true'), canon);
+});
+
 test('generic urls drop utm params and hash, keep others', () => {
   assert.equal(
     normalizeUrl('https://boards.greenhouse.io/acme/jobs/9?utm_source=x&gh_src=y#apply'),

@@ -1,0 +1,120 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { JSDOM } = require('jsdom');
+
+const dir = join(__dirname, '..');
+const read = (f) => readFileSync(join(dir, f), 'utf8');
+
+const PAGE_JOB = {
+  title: 'Backend Engineer', company: 'Acme', location: 'Cairo', url: 'https://www.linkedin.com/jobs/view/123/',
+  description: 'Go APIs', source: 'linkedin',
+};
+
+// Loads popup.html with its scripts and a fake chrome.* API. `server(job)` plays the local server.
+async function openPopup({ server, pageJob = PAGE_JOB, injectFails = false, stored = [] }) {
+  const html = read('popup.html').replace(/<script src="[^"]+"><\/script>/g, '');
+  const dom = new JSDOM(html, { runScripts: 'outside-only', url: 'chrome-extension://test/popup.html' });
+  const w = dom.window;
+  const store = { pendingJobs: stored };
+  const posted = [];
+  w.chrome = {
+    storage: { local: { get: async (k) => ({ [k]: store[k] }), set: async (o) => { Object.assign(store, o); } } },
+    action: { setBadgeText: async (o) => { w.__badge = o.text; }, setBadgeBackgroundColor: async () => {} },
+    tabs: { query: async () => [{ id: 1, url: pageJob.url || 'chrome://extensions/' }] },
+    scripting: {
+      executeScript: async ({ func }) => {
+        if (injectFails) throw new Error('Cannot access a chrome:// URL');
+        return func ? [{ result: pageJob }] : [];
+      },
+    },
+  };
+  let tail = Promise.resolve();
+  Object.defineProperty(w.navigator, 'locks', {
+    value: { request: (_name, fn) => { const r = tail.then(fn); tail = r.catch(() => {}); return r; } },
+  });
+  w.fetch = async (_url, opts) => {
+    const job = JSON.parse(opts.body);
+    posted.push(job);
+    const res = await server(job);
+    return { ok: res.status < 300, status: res.status, json: async () => res.body };
+  };
+  // Browser <script> tags share top-level consts; separate evals don't, so run them as one script.
+  w.eval(['queue.js', 'common.js', 'popup.js'].map(read).join('\n;\n'));
+  await settle();
+  return { w, $: (id) => w.document.getElementById(id), store, posted };
+}
+
+const settle = () => new Promise((r) => setTimeout(r, 30));
+const offline = () => { throw new TypeError('Failed to fetch'); };
+
+async function submit(p) {
+  p.$('form').dispatchEvent(new p.w.Event('submit', { cancelable: true }));
+  await settle();
+}
+
+test('fills the form from the page and saves', async () => {
+  const p = await openPopup({ server: async () => ({ status: 201, body: { created: true } }) });
+  assert.equal(p.$('title').value, 'Backend Engineer');
+  assert.equal(p.$('company').value, 'Acme');
+  assert.equal(p.$('save').disabled, false);
+  await submit(p);
+  assert.equal(p.$('status').textContent, '✓ Saved');
+  assert.equal(p.posted[0].applied, true);
+  assert.equal(p.posted[0].source, 'linkedin');
+  assert.deepEqual(p.store.pendingJobs, []);
+});
+
+test('apply later sends applied:false', async () => {
+  const p = await openPopup({ server: async () => ({ status: 201, body: { created: true } }) });
+  p.w.document.querySelector('input[value="no"]').checked = true;
+  await submit(p);
+  assert.equal(p.posted[0].applied, false);
+  assert.equal(p.$('status').textContent, '✓ Saved for later');
+});
+
+test('already tracked job says updated', async () => {
+  const p = await openPopup({ server: async () => ({ status: 200, body: { created: false } }) });
+  await submit(p);
+  assert.equal(p.$('status').textContent, '✓ Already tracked — updated');
+});
+
+test('server offline: job is kept, popup and badge say so', async () => {
+  const p = await openPopup({ server: offline });
+  await submit(p);
+  assert.match(p.$('status').textContent, /Server offline — saved locally, will retry \(1 waiting\)/);
+  assert.equal(p.store.pendingJobs.length, 1);
+  assert.equal(p.store.pendingJobs[0].job.title, 'Backend Engineer');
+  assert.equal(p.w.__badge, '1');
+  assert.match(p.$('pending').textContent, /1 job waiting/);
+});
+
+test('server validation error is shown and not queued', async () => {
+  const p = await openPopup({ server: async () => ({ status: 400, body: { error: 'company is required' } }) });
+  await submit(p);
+  assert.equal(p.$('status').textContent, 'company is required');
+  assert.deepEqual(p.store.pendingJobs, []);
+});
+
+test('page that cannot be read: empty form, save disabled until filled', async () => {
+  const p = await openPopup({ server: offline, injectFails: true, pageJob: { url: 'chrome://extensions/' } });
+  assert.equal(p.$('title').value, '');
+  assert.equal(p.$('save').disabled, true);
+  p.$('title').value = 'Dev';
+  p.$('company').value = 'Acme';
+  p.$('form').dispatchEvent(new p.w.Event('input'));
+  assert.equal(p.$('save').disabled, true, 'chrome:// url is not a web link');
+  p.$('url').value = 'https://acme.com/jobs/1';
+  p.$('form').dispatchEvent(new p.w.Event('input'));
+  assert.equal(p.$('save').disabled, false);
+});
+
+test('opening the popup sends jobs left from before', async () => {
+  const stored = [{ qid: 'a', job: { title: 'Old', company: 'Globex', url: 'https://globex.com/1' } }];
+  const p = await openPopup({ server: async () => ({ status: 201, body: { created: true } }), stored });
+  assert.equal(p.$('title').value, 'Backend Engineer');
+  assert.deepEqual(p.posted.map((j) => j.title), ['Old']);
+  assert.deepEqual(p.store.pendingJobs, []);
+  assert.equal(p.$('pending').textContent, '');
+});

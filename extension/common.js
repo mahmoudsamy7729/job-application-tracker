@@ -17,7 +17,10 @@ async function postJob(job) {
   return body;
 }
 
-const queue = createQueue(queueStorage, postJob);
+// One lock shared by the popup and the service worker, so their queue writes never interleave.
+const queueLock = (fn) => navigator.locks.request('my-tracker-pending-jobs', fn);
+
+const queue = createQueue(queueStorage, postJob, queueLock);
 
 async function updateBadge(count) {
   await chrome.action.setBadgeText({ text: count ? String(count) : '' });

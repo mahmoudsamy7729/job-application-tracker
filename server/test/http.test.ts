@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
+import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { createApp } from '../src/http.ts';
 import { openDb } from '../src/db.ts';
@@ -61,6 +62,25 @@ test('other websites are refused', () => withServer(async (base, repo) => {
   assert.equal(mcp.status, 403);
   assert.equal(repo.list().length, 0);
   assert.equal(res.headers.get('access-control-allow-origin'), null);
+}));
+
+test('requests for another host name are refused (DNS rebinding)', () => withServer(async (base, repo) => {
+  repo.upsert(job);
+  const { port } = new URL(base);
+  const status = await new Promise<number>((resolve, reject) => {
+    request({ host: '127.0.0.1', port, path: '/api/jobs', headers: { host: `evil.example:${port}` } }, (res) => {
+      res.resume();
+      resolve(res.statusCode!);
+    }).on('error', reject).end();
+  });
+  assert.equal(status, 403);
+}));
+
+test('localhost host name is allowed', () => withServer(async (base) => {
+  const { port } = new URL(base);
+  const res = await fetch(`http://localhost:${port}/api/health`).catch(() => null);
+  // localhost may resolve to ::1 where we don't listen; only assert when it connected
+  if (res) assert.equal(res.status, 200);
 }));
 
 test('GET /api/jobs filters', () => withServer(async (base) => {
