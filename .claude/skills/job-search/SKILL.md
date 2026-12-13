@@ -64,7 +64,8 @@ Don't open LinkedIn.
    Read page 2 (same URL plus `&start=25`) only if page 1 gave fewer than 3 possible fits.
 4. **Shortlist from the cards** before opening anything: drop titles far from `profile.titles` (another field
    or another main language than `profile.skills` has), titles above the user's level (Staff/Principal/
-   Director/Head when `yearsExperience` is under 8; Lead when under 5), drop aggregators and
+   Director/Head when `yearsExperience` is under 8; Lead when under 5; if `yearsExperience` is null, judge
+   the level from the CV), drop aggregators and
    re-posters when the employer is unknown (e.g. Jobgether), and drop jobs already tracked
    (URL `https://www.linkedin.com/jobs/view/<id>/`).
 5. **Read each shortlisted job** with the **job** snippet, run on the same results page (it clicks the card
@@ -90,14 +91,16 @@ Skip when the posting says any of these:
   authorized/eligible to work in <country>", "EU passport / Stamp 4", "permanent resident or citizen",
   "legally eligible to work in <country>".
 - **Language:** requires a language that isn't in `profile.languages` (a posting written in a language the
-  user doesn't have usually means it's required, so skip it).
+  user doesn't have usually means it's required, so skip it). If `profile.languages` is empty, use the
+  languages the CV lists, or English if it lists none; never skip everything because the list is empty.
 - **Experience:** asks more than `yearsExperience + 2` years, or more than `yearsExperience + 1` for a
   senior/lead role. One or two years over is fine as a stretch when the skills match well; say so in the note.
   If `yearsExperience` is null, judge from the CV.
 - **Stack:** the main language or tools aren't in `profile.skills` or the CV, or the role is a different field
   from `profile.titles` (e.g. pure research, data science, sales).
-- **Location:** remote roles limited to a country other than `profile.livesIn` only count as fits when the
-  employer is in a target country and the posting does not exclude non-residents.
+- **Location:** a remote role open only to people living in one country counts only if that country is
+  `profile.livesIn`; otherwise skip it (the user would have to move first, and remote roles don't sponsor
+  that). On-site and hybrid roles in a target country are judged by the other rules.
 
 Keep (strong signals): the posting's main stack matches `profile.skills` (the more, the better); the domain
 matches the CV's recent work; and, when `needsSponsorship` is true, "we sponsor visas", "relocation support",

@@ -232,6 +232,13 @@ export function createJobsRepo(db: DatabaseSync, clock: () => Date = () => new D
     }
   }
 
+  // Decide once, when this version first opens the database, whether it is a new install. A later job or CV
+  // (e.g. saved with the extension before finishing setup) must not skip the setup wizard.
+  if (readSetting('setup_done') === undefined) {
+    const old = db.prepare('SELECT 1 FROM base_cv').get() !== undefined || db.prepare('SELECT 1 FROM jobs LIMIT 1').get() !== undefined;
+    writeSetting('setup_done', old);
+  }
+
   return {
     upsert(input) {
       const title = input.title?.trim() ?? '';
@@ -315,7 +322,12 @@ export function createJobsRepo(db: DatabaseSync, clock: () => Date = () => new D
 
     setProfile(patch, by) {
       const fields = parseProfilePatch(patch);
-      const next: Profile = { ...readProfile(readSetting('profile')), ...fields, filledBy: by, filledAt: nowIso() };
+      const current = readProfile(readSetting('profile'));
+      // Answering only the sponsorship question doesn't make the rest of the profile the user's own work.
+      const onlySponsorship = Object.keys(fields).every((k) => k === 'needsSponsorship');
+      const next: Profile = onlySponsorship
+        ? { ...current, ...fields }
+        : { ...current, ...fields, filledBy: by, filledAt: nowIso() };
       writeSetting('profile', next);
       return next;
     },
@@ -327,13 +339,11 @@ export function createJobsRepo(db: DatabaseSync, clock: () => Date = () => new D
     },
 
     getSetupState() {
-      const done = readSetting('setup_done');
-      const isOld = () => this.getBaseCv() !== null || db.prepare('SELECT 1 FROM jobs LIMIT 1').get() !== undefined;
       const str = (v: unknown) => (typeof v === 'string' ? v : null);
       const seen = readSetting('seen');
       const s = (seen && typeof seen === 'object' ? seen : {}) as Record<string, unknown>;
       return {
-        setupDone: done === true || (done === undefined && isOld()),
+        setupDone: readSetting('setup_done') === true,
         cvTextAt: str(readSetting('base_cv_text_at')),
         cvPdfAt: str(readSetting('base_cv_pdf_at')),
         seen: { claude: str(s.claude), extension: str(s.extension), gmail: str(s.gmail), gmailConfirmed: s.gmailConfirmed === true },

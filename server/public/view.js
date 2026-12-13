@@ -179,3 +179,19 @@ export function cleanList(items, max) {
 export function profileComplete(p) {
   return p.titles.length > 0 && p.needsSponsorship !== null;
 }
+
+/**
+ * The profile fields the person actually changed, so a save never overwrites what Claude filled with values
+ * the form only happened to show.
+ * @template {Record<string, unknown>} P
+ * @param {P} loaded @param {P} edited
+ * @returns {Partial<P>}
+ */
+export function profilePatch(loaded, edited) {
+  /** @type {Partial<P>} */
+  const out = {};
+  for (const key of /** @type {(keyof P)[]} */ (Object.keys(edited))) {
+    if (JSON.stringify(edited[key]) !== JSON.stringify(loaded[key])) out[key] = edited[key];
+  }
+  return out;
+}

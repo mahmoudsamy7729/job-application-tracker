@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   STATUS_ORDER, statusLabel, countByStatus, filterJobs, sortJobs, relativeTime, formatDate, eventSummary, lastUpdate, timeline,
-  connectionStatus, cleanList, profileComplete,
+  connectionStatus, cleanList, profileComplete, profilePatch,
 } from '../public/view.js';
 
 type J = Parameters<typeof countByStatus>[0][number];
@@ -121,4 +121,16 @@ test('profileComplete', () => {
   assert.equal(profileComplete({ ...p, titles: ['X'] }), false);
   assert.equal(profileComplete({ ...p, titles: ['X'], needsSponsorship: false }), true);
   assert.equal(profileComplete({ ...p, needsSponsorship: true }), false);
+});
+
+test('profilePatch sends only what the person changed', () => {
+  const loaded = {
+    titles: ['AI Engineer'], yearsExperience: 3, languages: ['English'], skills: ['Python'], needsSponsorship: null as boolean | null, livesIn: 'Egypt',
+  };
+  assert.deepEqual(profilePatch(loaded, { ...loaded }), {});
+  assert.deepEqual(profilePatch(loaded, { ...loaded, needsSponsorship: false }), { needsSponsorship: false });
+  assert.deepEqual(profilePatch(loaded, { ...loaded, titles: ['AI Engineer', 'LLM Engineer'], languages: [] }),
+    { titles: ['AI Engineer', 'LLM Engineer'], languages: [] });
+  const empty = { titles: [] as string[], yearsExperience: null, languages: [] as string[], skills: [] as string[], needsSponsorship: null as boolean | null, livesIn: '' };
+  assert.deepEqual(profilePatch(empty, { ...empty, needsSponsorship: true }), { needsSponsorship: true });
 });

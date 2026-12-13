@@ -210,7 +210,7 @@ test('setProfile merges, records who filled it, and persists', () => {
   assert.equal(p1.yearsExperience, 3);
   assert.equal(p1.filledBy, 'claude');
   assert.equal(p1.filledAt, '2026-12-01T10:00:00.000Z');
-  const p2 = repo.setProfile({ needsSponsorship: true }, 'user');
+  const p2 = repo.setProfile({ needsSponsorship: true, livesIn: 'Egypt' }, 'user');
   assert.deepEqual(p2.titles, ['AI Engineer']);
   assert.equal(p2.needsSponsorship, true);
   assert.equal(p2.filledBy, 'user');
@@ -266,12 +266,34 @@ test('a fresh install is not set up', () => {
 });
 
 test('existing install counts as set up', () => {
-  const a = setup().repo;
-  a.setBaseCv('# CV');
-  assert.equal(a.getSetupState().setupDone, true);
-  const b = setup().repo;
-  b.upsert(acme);
-  assert.equal(b.getSetupState().setupDone, true);
+  const a = openDb(':memory:');
+  createJobsRepo(a); // the old version had no setup state; simulate its data written before this one starts
+  a.prepare("DELETE FROM settings WHERE key = 'setup_done'").run();
+  a.prepare("INSERT INTO base_cv (id, markdown) VALUES (1, '# CV')").run();
+  assert.equal(createJobsRepo(a).getSetupState().setupDone, true);
+  const b = openDb(':memory:');
+  createJobsRepo(b).upsert(acme);
+  b.prepare("DELETE FROM settings WHERE key = 'setup_done'").run();
+  assert.equal(createJobsRepo(b).getSetupState().setupDone, true);
+});
+
+test('activity on a fresh install does not skip the setup', () => {
+  const { repo } = setup();
+  repo.upsert(acme);
+  repo.setBaseCv('# CV');
+  assert.equal(repo.getSetupState().setupDone, false);
+});
+
+test('answering only the sponsorship question keeps who filled the profile', () => {
+  let now = new Date('2026-12-01T10:00:00Z');
+  const repo = createJobsRepo(openDb(':memory:'), () => now);
+  repo.setProfile({ titles: ['AI Engineer'] }, 'claude');
+  now = new Date('2026-12-02T10:00:00Z');
+  const p = repo.setProfile({ needsSponsorship: false }, 'user');
+  assert.equal(p.needsSponsorship, false);
+  assert.equal(p.filledBy, 'claude');
+  assert.equal(p.filledAt, '2026-12-01T10:00:00.000Z');
+  assert.equal(repo.setProfile({ titles: ['X'] }, 'user').filledBy, 'user');
 });
 
 test('setSetupDone sticks', () => {

@@ -2,7 +2,7 @@
 // through text nodes and attribute setters (see `h`), never as HTML.
 import {
   STATUS_ORDER, PICKABLE, statusLabel, countByStatus, filterJobs, sortJobs, relativeTime, formatDate,
-  lastUpdate, timeline, connectionStatus, cleanList, profileComplete,
+  lastUpdate, timeline, connectionStatus, cleanList, profileComplete, profilePatch,
 } from './view.js';
 
 /** @typedef {import('./view.js').Job} Job */
@@ -433,11 +433,16 @@ function chipsField(label, items, max, placeholder, onChange) {
   };
 }
 
+/** The visa answer picked in the wizard but not saved yet, kept when Claude's profile re-renders the form. */
+/** @type {boolean | null} */
+let pendingSponsorship = null;
+
 /**
- * The editable profile. `onTouch` fires on the first edit.
+ * The editable profile. `onTouch` fires when a text field changes (not the visa answer).
  * @param {Profile} p @param {() => void} [onTouch]
  */
 function profileFields(p, onTouch = () => {}) {
+  const sponsorshipNow = p.needsSponsorship ?? pendingSponsorship;
   const titles = chipsField('Job titles to search for', p.titles, 8, 'e.g. AI Engineer', onTouch);
   const languages = chipsField('Languages you speak', p.languages, 10, 'e.g. English', onTouch);
   const skills = chipsField('Main skills', p.skills, 20, 'e.g. Python', onTouch);
@@ -445,7 +450,8 @@ function profileFields(p, onTouch = () => {}) {
     value: p.yearsExperience ?? '', oninput: onTouch }));
   const livesIn = /** @type {HTMLInputElement} */ (h('input', { id: 'f-lives', type: 'text', maxlength: 60, value: p.livesIn, oninput: onTouch }));
   const radio = (/** @type {string} */ v, /** @type {string} */ text) => h('label', { class: 'radio' },
-    h('input', { type: 'radio', name: 'sponsorship', value: v, checked: p.needsSponsorship === (v === 'yes') && p.needsSponsorship !== null, onchange: onTouch }), text);
+    h('input', { type: 'radio', name: 'sponsorship', value: v, checked: sponsorshipNow !== null && sponsorshipNow === (v === 'yes'),
+      onchange: () => { pendingSponsorship = v === 'yes'; } }), text);
   const sponsorship = h('fieldset', { class: 'field' },
     h('legend', null, 'Do you need visa sponsorship to work in your target countries?'),
     h('div', { class: 'radio-row' }, radio('yes', 'Yes'), radio('no', 'No')),
@@ -458,31 +464,39 @@ function profileFields(p, onTouch = () => {}) {
     languages.el, skills.el, sponsorship);
   return {
     el,
-    /** @returns {Partial<Profile> | string} the patch, or what is missing */
+    /** @returns {Omit<Profile, 'filledBy'|'filledAt'> | string} what the form shows now, or what is wrong */
     value() {
-      const t = titles.get();
-      if (!t.length) return 'Add at least one job title.';
       const checked = /** @type {HTMLInputElement | null} */ (el.querySelector('input[name="sponsorship"]:checked'));
-      if (!checked) return 'Answer the visa sponsorship question.';
       const y = years.value.trim();
       if (y && !/^\d+$/.test(y)) return 'Years of experience must be a whole number.';
       return {
-        titles: t, languages: languages.get(), skills: skills.get(), livesIn: livesIn.value.trim(),
-        yearsExperience: y ? Number(y) : null, needsSponsorship: checked.value === 'yes',
+        titles: titles.get(), languages: languages.get(), skills: skills.get(), livesIn: livesIn.value.trim(),
+        yearsExperience: y ? Number(y) : null, needsSponsorship: checked ? checked.value === 'yes' : null,
       };
     },
   };
 }
 
-/** Save the profile; returns true on success. @param {ReturnType<typeof profileFields>} fields */
-async function saveProfile(fields) {
+/**
+ * Save what the person changed (only that, so nothing Claude filled is overwritten); returns true on success.
+ * @param {ReturnType<typeof profileFields>} fields @param {Profile} loaded
+ */
+async function saveProfile(fields, loaded) {
   const v = fields.value();
   if (typeof v === 'string') {
     toast(v);
     return false;
   }
+  const { filledBy: _b, filledAt: _a, ...shown } = loaded;
+  const patch = profilePatch(shown, v);
+  if (patch.titles && !patch.titles.length) {
+    toast('Keep at least one job title.');
+    return false;
+  }
+  if (!Object.keys(patch).length) return true;
   try {
-    await api('/api/profile', { method: 'PUT', body: JSON.stringify(v) });
+    await api('/api/profile', { method: 'PUT', body: JSON.stringify(patch) });
+    if ('needsSponsorship' in patch) pendingSponsorship = null;
     return true;
   } catch (e) {
     toast(`Could not save: ${/** @type {Error} */ (e).message}`);
@@ -597,23 +611,31 @@ async function renderSetup(step) {
     let touched = false;
     const fields = profileFields(s.profile, () => { touched = true; });
     const empty = !s.profile.titles.length;
+    const waiting = h('div', { class: 'callout' }, h('strong', null, 'Let Claude fill this in. '), SETTINGS_HELP,
+      h('span', { class: 'muted small waiting' }, ' Waiting for Claude… You can also fill it in yourself, or go on and come back later.'));
     body = [
       h('h2', null, 'Your job-search profile'),
       empty
-        ? h('div', { class: 'callout' }, h('strong', null, 'Let Claude fill this in. '), SETTINGS_HELP,
-          h('span', { class: 'muted small waiting' }, ' Waiting for Claude… (or fill it in yourself below)'))
+        ? waiting
         : h('p', { class: 'muted' }, profileSource(s.profile)),
       fields.el,
     ];
-    beforeNext = () => saveProfile(fields);
+    beforeNext = () => saveProfile(fields, s.profile);
     if (empty) {
-      // Show Claude's answer as soon as it arrives, unless the person has started typing.
+      // Show Claude's answer as soon as it arrives. If the person has typed something meanwhile, ask first
+      // instead of replacing what they typed.
       const poll = async () => {
-        if (!onSetupStep(2) || token !== setupRender || touched) return;
+        if (!onSetupStep(2) || token !== setupRender) return;
         try {
           const fresh = await loadSetup();
-          if (fresh.profile.titles.length && onSetupStep(2) && token === setupRender && !touched) {
-            renderSetup(2);
+          if (!onSetupStep(2) || token !== setupRender) return;
+          if (fresh.profile.titles.length) {
+            if (!touched) renderSetup(2);
+            else {
+              waiting.replaceChildren(h('strong', null, 'Claude filled in your profile. '),
+                h('button', { class: 'btn', type: 'button', onclick: () => renderSetup(2) }, 'Show it'),
+                h('span', { class: 'muted small waiting' }, ' (this replaces what you typed here)'));
+            }
             return;
           }
         } catch { /* keep waiting */ }
@@ -718,7 +740,7 @@ async function renderSettings() {
   const fields = profileFields(s.profile);
   const saveP = /** @type {HTMLButtonElement} */ (h('button', { class: 'btn primary', type: 'button', onclick: async () => {
     saveP.disabled = true;
-    if (await saveProfile(fields)) { toast('Profile saved'); reload(); }
+    if (await saveProfile(fields, s.profile)) { toast('Profile saved'); reload(); }
     saveP.disabled = false;
   } }, 'Save profile'));
   const refill = h('button', { class: 'link-btn', type: 'button', onclick: async () => {
