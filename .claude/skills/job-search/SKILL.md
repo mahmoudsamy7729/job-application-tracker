@@ -48,7 +48,9 @@ them in the dashboard and stop.
    seconds between calls.
 6. **Save each fit** with `save_job`:
    `{ title, company, url: "https://www.linkedin.com/jobs/view/<id>/", description, location, source: "linkedin" }`
-   (leave `applied` out: it defaults to false = saved). Then `add_note` on the returned job id:
+   (leave `applied` out: it defaults to false = saved). `description` is the posting snippet's
+   `descriptionParts` joined with no separator (`parts.join('')`), copied exactly: don't summarise it,
+   because tailored CVs are written from it. Then `add_note` on the returned job id:
    `Why it fits: <2–3 short points tying the job to the CV>. Watch out: <gap, e.g. asks 5 years, you have 3>.`
 7. **Report** to the user (in their language) as two short tables: **Saved** (company, title, place, why) and
    **Skipped** (company, title, reason), plus one line per country with how many you looked at. End with the
@@ -109,7 +111,8 @@ for (const id of ids) {
     title: m1(/top-card-layout__title[^>]*>\s*([^<]+?)\s*</), company: m1(/topcard__org-name-link[^>]*>\s*([^<]+?)\s*</),
     location: m1(/topcard__flavor topcard__flavor--bullet">\s*([^<]+?)\s*</), posted: m1(/posted-time-ago__text[^>]*>\s*([^<]+?)\s*</),
     criteria: [...ph.matchAll(/job-criteria-subheader">\s*([^<]+?)\s*<\/h3>\s*<span[^>]*>\s*([^<]+?)\s*</g)].map((x) => `${x[1]}: ${x[2]}`),
-    description: clean(ph.match(/show-more-less-html__markup[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? ''),
+    // The browser tool cuts any string longer than ~1500 characters, so the text comes back in parts.
+    descriptionParts: clean(ph.match(/show-more-less-html__markup[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? '').match(/[\s\S]{1,1000}/g) ?? [],
   });
   await new Promise((r) => setTimeout(r, 1200));
 }
