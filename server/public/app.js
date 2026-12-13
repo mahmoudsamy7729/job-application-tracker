@@ -198,10 +198,12 @@ async function renderDetail(id) {
   try {
     job = await api(`/api/jobs/${id}`);
   } catch (e) {
+    if (!onJobPage(id)) return;
     app.replaceChildren(backLink(), h('div', { class: 'card empty' },
       /** @type {any} */ (e).status === 404 ? 'This job does not exist any more.' : 'Could not load this job. Is the server running?'));
     return;
   }
+  if (!onJobPage(id)) return; // the person moved on while this was loading
   document.title = `${job.title} · ${job.company} — MY-Tracker`;
   const posting = safeHref(job.url);
 
@@ -339,6 +341,15 @@ function toneClass(tone) {
 
 // ---------- Router ----------
 
+/** @param {number} id */
+function onJobPage(id) {
+  return location.hash === `#/job/${id}`;
+}
+
+function onOverview() {
+  return !/^#\/job\/\d+$/.test(location.hash);
+}
+
 async function route() {
   const m = /^#\/job\/(\d+)$/.exec(location.hash);
   if (m) {
@@ -349,6 +360,7 @@ async function route() {
     } catch {
       toast('Could not load jobs. Is the server running?');
     }
+    if (!onOverview()) return; // a job was opened while the list was loading
     renderOverview();
   }
   window.scrollTo(0, 0);

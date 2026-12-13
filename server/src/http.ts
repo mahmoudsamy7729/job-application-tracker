@@ -1,10 +1,9 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { existsSync } from 'node:fs';
+import { readdirSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { type Job, type JobsRepo, NotFoundError, ValidationError } from './jobs.ts';
+import { type JobsRepo, NotFoundError, ValidationError } from './jobs.ts';
 import { isStatus } from './status.ts';
-import { tailoredCvPath } from './cv.ts';
 import { createMcpServer } from './mcp.ts';
 
 export type AppDeps = { repo: JobsRepo; cvDir: string };
@@ -49,8 +48,33 @@ function notFound(res: Response) {
 }
 
 export function createApp(deps: AppDeps): express.Express {
-  const cvPdfPath = (job: Pick<Job, 'id' | 'company' | 'title'>) => tailoredCvPath(deps.cvDir, job).replace(/\.md$/, '.pdf');
-  const withCv = <T extends Job>(job: T) => ({ ...job, hasCv: existsSync(cvPdfPath(job)) });
+  /**
+   * Tailored PDFs by job id. Files are named `<id>-<company>-<title>.pdf` (cv.ts), but title and company can
+   * change on a later save, so match on the id only and keep the newest file.
+   */
+  function cvFiles(): Map<number, string> {
+    const byId = new Map<number, { name: string; mtime: number }>();
+    let names: string[];
+    try {
+      names = readdirSync(deps.cvDir);
+    } catch {
+      return new Map();
+    }
+    for (const name of names) {
+      const m = /^([1-9]\d*)(?:-[^/\\]*)?\.pdf$/.exec(name);
+      if (!m) continue;
+      const id = Number(m[1]);
+      let mtime: number;
+      try {
+        mtime = statSync(resolve(deps.cvDir, name)).mtimeMs;
+      } catch {
+        continue;
+      }
+      const prev = byId.get(id);
+      if (!prev || mtime > prev.mtime) byId.set(id, { name, mtime });
+    }
+    return new Map([...byId].map(([id, f]) => [id, f.name]));
+  }
 
   const app = express();
   app.disable('x-powered-by');
@@ -87,18 +111,19 @@ export function createApp(deps: AppDeps): express.Express {
   app.get('/api/jobs', (req, res) => {
     const q = (k: string) => (typeof req.query[k] === 'string' && req.query[k] ? (req.query[k] as string) : undefined);
     const status = q('status');
+    const cvs = cvFiles();
     res.json(deps.repo.list({
       status: status && (isStatus(status) || status === 'ghosted') ? status : undefined,
       company: q('company'),
       search: q('search'),
-    }).map(withCv));
+    }).map((j) => ({ ...j, hasCv: cvs.has(j.id) })));
   });
 
   app.get('/api/jobs/:id', (req, res) => {
     const id = parseId(req.params.id);
     const job = id === undefined ? undefined : deps.repo.get(id);
     if (!job) return notFound(res);
-    res.json(withCv(job));
+    res.json({ ...job, hasCv: cvFiles().has(job.id) });
   });
 
   app.post('/api/jobs/:id/status', (req, res) => {
@@ -142,12 +167,13 @@ export function createApp(deps: AppDeps): express.Express {
     const id = parseId(req.params.id);
     const job = id === undefined ? undefined : deps.repo.get(id);
     if (!job) return notFound(res);
-    const pdf = cvPdfPath(job);
-    if (!existsSync(pdf)) {
+    const name = cvFiles().get(job.id);
+    if (!name) {
       res.status(404).json({ error: 'no tailored CV for this job yet' });
       return;
     }
-    res.sendFile(pdf, { headers: { 'Content-Type': 'application/pdf', 'Cache-Control': 'no-store' } }, (err) => {
+    // `root` keeps the dot-file check to the file name, so a dot folder above cvs/ does not hide it.
+    res.sendFile(name, { root: deps.cvDir, headers: { 'Content-Type': 'application/pdf', 'Cache-Control': 'no-store' } }, (err) => {
       if (err && !res.headersSent) res.status(404).json({ error: 'no tailored CV for this job yet' });
     });
   });

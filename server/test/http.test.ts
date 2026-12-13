@@ -13,9 +13,11 @@ import { createJobsRepo } from '../src/jobs.ts';
 const EXT = 'chrome-extension://abcdefghijklmnop';
 const job = { title: 'Backend Engineer', company: 'Acme', url: 'https://www.linkedin.com/jobs/view/123/', description: 'Go backend role' };
 
-async function withServer(fn: (base: string, repo: ReturnType<typeof createJobsRepo>, cvDir: string) => Promise<void>) {
+async function withServer(
+  fn: (base: string, repo: ReturnType<typeof createJobsRepo>, cvDir: string) => Promise<void>, cvPrefix = 'my-tracker-cv-',
+) {
   const repo = createJobsRepo(openDb(':memory:'));
-  const cvDir = mkdtempSync(join(tmpdir(), 'my-tracker-cv-'));
+  const cvDir = mkdtempSync(join(tmpdir(), cvPrefix));
   const server = createApp({ repo, cvDir }).listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
   const { port } = server.address() as AddressInfo;
@@ -184,3 +186,21 @@ test('the dashboard page is served with a strict Content-Security-Policy', () =>
   assert.equal(js.status, 200);
   assert.match(js.headers.get('content-type') ?? '', /javascript/);
 }));
+
+test('the CV stays linked after a re-save changes the title', () => withServer(async (base, repo, cvDir) => {
+  const { job: j } = repo.upsert({ ...job, applied: false });
+  writeCv(cvDir, j);
+  repo.upsert({ ...job, title: 'Senior Backend Engineer', applied: true }); // the "applied" re-save scraped a new title
+  const list = await (await fetch(`${base}/api/jobs`)).json();
+  assert.equal(list[0].hasCv, true);
+  const res = await fetch(`${base}/api/jobs/${j.id}/cv`);
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), '%PDF-1.4 test');
+}));
+
+test('the CV is served when the install folder has a dot folder in its path', () => withServer(async (base, repo, cvDir) => {
+  const { job: j } = repo.upsert(job);
+  writeCv(cvDir, j);
+  const res = await fetch(`${base}/api/jobs/${j.id}/cv`);
+  assert.equal(res.status, 200);
+}, '.my-tracker-cv-'));
