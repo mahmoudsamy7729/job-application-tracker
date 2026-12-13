@@ -161,9 +161,9 @@ test('list and get include the latest event', () => {
   assert.deepEqual(repo.get(job.id)?.lastEvent, { at: '2026-12-02T10:00:00.000Z', type: 'email', text: 'Interview invite' });
 });
 
-test('target countries default to NL, IE, CA', () => {
+test('target countries default to none', () => {
   const { repo } = setup();
-  assert.deepEqual(repo.getTargetCountries(), ['NL', 'IE', 'CA']);
+  assert.deepEqual(repo.getTargetCountries(), []);
 });
 
 test('setTargetCountries de-duplicates, keeps list order and persists', () => {
@@ -184,11 +184,132 @@ test('setTargetCountries rejects unknown codes and non-arrays', () => {
   assert.throws(() => repo.setTargetCountries('NL'), ValidationError);
   assert.throws(() => repo.setTargetCountries(null), ValidationError);
   assert.throws(() => repo.setTargetCountries([1]), ValidationError);
-  assert.deepEqual(repo.getTargetCountries(), ['NL', 'IE', 'CA']);
+  assert.deepEqual(repo.getTargetCountries(), []);
 });
 
 test('a stored code that is no longer in the list is dropped on read', () => {
   const db = openDb(':memory:');
   db.prepare("INSERT INTO settings (key, value) VALUES ('target_countries', ?)").run(JSON.stringify(['NL', 'ZZ']));
   assert.deepEqual(createJobsRepo(db).getTargetCountries(), ['NL']);
+});
+
+const EMPTY_PROFILE = {
+  titles: [], yearsExperience: null, languages: [], skills: [], needsSponsorship: null, livesIn: '', filledBy: null, filledAt: null,
+};
+
+test('profile starts empty', () => {
+  assert.deepEqual(setup().repo.getProfile(), EMPTY_PROFILE);
+});
+
+test('setProfile merges, records who filled it, and persists', () => {
+  const db = openDb(':memory:');
+  const now = new Date('2026-12-01T10:00:00Z');
+  const repo = createJobsRepo(db, () => now);
+  const p1 = repo.setProfile({ titles: ['AI Engineer'], yearsExperience: 3 }, 'claude');
+  assert.deepEqual(p1.titles, ['AI Engineer']);
+  assert.equal(p1.yearsExperience, 3);
+  assert.equal(p1.filledBy, 'claude');
+  assert.equal(p1.filledAt, '2026-12-01T10:00:00.000Z');
+  const p2 = repo.setProfile({ needsSponsorship: true }, 'user');
+  assert.deepEqual(p2.titles, ['AI Engineer']);
+  assert.equal(p2.needsSponsorship, true);
+  assert.equal(p2.filledBy, 'user');
+  assert.deepEqual(createJobsRepo(db).getProfile(), p2);
+});
+
+const many = (n: number) => Array.from({ length: n }, (_, i) => `item ${i}`);
+
+test('setProfile rejects bad input and changes nothing', () => {
+  const { repo } = setup();
+  repo.setProfile({ titles: ['AI Engineer'] }, 'user');
+  const before = repo.getProfile();
+  const bad: unknown[] = [
+    null, 'x', [], { titles: 'AI' }, { titles: [] }, { titles: many(9) }, { titles: ['x'.repeat(61)] }, { titles: ['  '] },
+    { yearsExperience: 51 }, { yearsExperience: -1 }, { yearsExperience: 2.5 }, { yearsExperience: '3' },
+    { languages: many(11) }, { skills: many(21) }, { needsSponsorship: 'yes' }, { livesIn: 'x'.repeat(61) },
+    { livesIn: 3 },
+  ];
+  for (const b of bad) {
+    assert.throws(() => repo.setProfile(b, 'user'), ValidationError, JSON.stringify(b));
+    assert.deepEqual(repo.getProfile(), before);
+  }
+});
+
+test('setProfile trims and de-duplicates list items', () => {
+  const { repo } = setup();
+  const p = repo.setProfile({ titles: [' AI Engineer ', 'ai engineer', 'LLM Engineer'], languages: ['English', 'English '] }, 'user');
+  assert.deepEqual(p.titles, ['AI Engineer', 'LLM Engineer']);
+  assert.deepEqual(p.languages, ['English']);
+});
+
+test('clearInferredProfile keeps the sponsorship answer', () => {
+  const { repo } = setup();
+  repo.setProfile({
+    titles: ['AI Engineer'], yearsExperience: 3, languages: ['English'], skills: ['Python'], livesIn: 'Egypt', needsSponsorship: true,
+  }, 'user');
+  assert.deepEqual(repo.clearInferredProfile(), { ...EMPTY_PROFILE, needsSponsorship: true });
+  assert.deepEqual(repo.getProfile(), { ...EMPTY_PROFILE, needsSponsorship: true });
+});
+
+test('a stored corrupt profile reads as empty', () => {
+  const db = openDb(':memory:');
+  db.prepare("INSERT INTO settings (key, value) VALUES ('profile', '{bad')").run();
+  assert.deepEqual(createJobsRepo(db).getProfile(), EMPTY_PROFILE);
+  db.prepare("UPDATE settings SET value = ? WHERE key = 'profile'").run(JSON.stringify({ titles: 'x', yearsExperience: 'old', languages: ['English', 3] }));
+  assert.deepEqual(createJobsRepo(db).getProfile(), { ...EMPTY_PROFILE, languages: ['English'] });
+});
+
+test('a fresh install is not set up', () => {
+  const s = setup().repo.getSetupState();
+  assert.equal(s.setupDone, false);
+  assert.deepEqual(s, { setupDone: false, cvTextAt: null, cvPdfAt: null, seen: { claude: null, extension: null, gmail: null, gmailConfirmed: false } });
+});
+
+test('existing install counts as set up', () => {
+  const a = setup().repo;
+  a.setBaseCv('# CV');
+  assert.equal(a.getSetupState().setupDone, true);
+  const b = setup().repo;
+  b.upsert(acme);
+  assert.equal(b.getSetupState().setupDone, true);
+});
+
+test('setSetupDone sticks', () => {
+  const db = openDb(':memory:');
+  createJobsRepo(db).setSetupDone();
+  assert.equal(createJobsRepo(db).getSetupState().setupDone, true);
+});
+
+test('CV timestamps', () => {
+  const { repo, advance } = setup();
+  repo.setBaseCv('# CV');
+  assert.equal(repo.getSetupState().cvTextAt, '2026-12-01T10:00:00.000Z');
+  assert.equal(repo.getSetupState().cvPdfAt, null);
+  advance(1);
+  repo.recordCvPdfUpload();
+  assert.equal(repo.getSetupState().cvPdfAt, '2026-12-02T10:00:00.000Z');
+});
+
+test('markSeen writes at most once a minute', () => {
+  let now = new Date('2026-12-01T10:00:00Z');
+  const repo = createJobsRepo(openDb(':memory:'), () => now);
+  repo.markSeen('claude');
+  assert.equal(repo.getSetupState().seen.claude, '2026-12-01T10:00:00.000Z');
+  now = new Date('2026-12-01T10:00:30Z');
+  repo.markSeen('claude');
+  assert.equal(repo.getSetupState().seen.claude, '2026-12-01T10:00:00.000Z');
+  repo.markSeen('extension');
+  assert.equal(repo.getSetupState().seen.extension, '2026-12-01T10:00:30.000Z');
+  now = new Date('2026-12-01T10:01:01Z');
+  repo.markSeen('claude');
+  assert.equal(repo.getSetupState().seen.claude, '2026-12-01T10:01:01.000Z');
+  assert.equal(repo.getSetupState().seen.gmail, null);
+});
+
+test('gmail confirmation', () => {
+  const { repo } = setup();
+  repo.setGmailConfirmed(true);
+  assert.equal(repo.getSetupState().seen.gmailConfirmed, true);
+  repo.setGmailConfirmed(false);
+  assert.equal(repo.getSetupState().seen.gmailConfirmed, false);
 });

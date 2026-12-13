@@ -39,6 +39,87 @@ export type JobFilter = { status?: DisplayStatus; company?: string; search?: str
 export class NotFoundError extends Error {}
 export class ValidationError extends Error {}
 
+/** What the job search needs to know about the user. Claude fills most of it from the CV once. */
+export type Profile = {
+  titles: string[];
+  yearsExperience: number | null;
+  languages: string[];
+  skills: string[];
+  needsSponsorship: boolean | null;
+  livesIn: string;
+  filledBy: 'claude' | 'user' | null;
+  filledAt: string | null;
+};
+export type Seen = { claude: string | null; extension: string | null; gmail: string | null; gmailConfirmed: boolean };
+export type SetupState = { setupDone: boolean; cvTextAt: string | null; cvPdfAt: string | null; seen: Seen };
+
+const emptyProfile = (): Profile => ({
+  titles: [], yearsExperience: null, languages: [], skills: [], needsSponsorship: null, livesIn: '', filledBy: null, filledAt: null,
+});
+const LISTS = { titles: { min: 1, max: 8 }, languages: { min: 0, max: 10 }, skills: { min: 0, max: 20 } } as const;
+const ITEM_MAX = 60;
+const SEEN_EVERY_MS = 60_000;
+
+/** Trimmed, non-empty, case-insensitively unique strings; undefined when `x` isn't a list of strings. */
+function cleanList(x: unknown): string[] | undefined {
+  if (!Array.isArray(x) || !x.every((v) => typeof v === 'string')) return undefined;
+  const out: string[] = [];
+  for (const v of x as string[]) {
+    const t = v.trim();
+    if (t && !out.some((o) => o.toLowerCase() === t.toLowerCase())) out.push(t);
+  }
+  return out;
+}
+
+/** Validate the fields of a profile patch; throws ValidationError. Unknown keys are ignored. */
+function parseProfilePatch(patch: unknown): Partial<Profile> {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new ValidationError('profile must be an object');
+  const p = patch as Record<string, unknown>;
+  const out: Partial<Profile> = {};
+  for (const key of Object.keys(LISTS) as (keyof typeof LISTS)[]) {
+    if (p[key] === undefined) continue;
+    const list = cleanList(p[key]);
+    if (!list) throw new ValidationError(`${key} must be a list of text`);
+    const { min, max } = LISTS[key];
+    if (list.length < min) throw new ValidationError(`${key} needs at least ${min} item`);
+    if (list.length > max) throw new ValidationError(`${key} can have at most ${max} items`);
+    if (list.some((v) => v.length > ITEM_MAX)) throw new ValidationError(`${key} items must be ${ITEM_MAX} characters or fewer`);
+    out[key] = list;
+  }
+  if (p.yearsExperience !== undefined) {
+    const y = p.yearsExperience;
+    if (y !== null && !(Number.isInteger(y) && (y as number) >= 0 && (y as number) <= 50)) {
+      throw new ValidationError('yearsExperience must be a whole number from 0 to 50');
+    }
+    out.yearsExperience = y as number | null;
+  }
+  if (p.needsSponsorship !== undefined) {
+    if (p.needsSponsorship !== null && typeof p.needsSponsorship !== 'boolean') throw new ValidationError('needsSponsorship must be true or false');
+    out.needsSponsorship = p.needsSponsorship as boolean | null;
+  }
+  if (p.livesIn !== undefined) {
+    if (typeof p.livesIn !== 'string' || p.livesIn.trim().length > ITEM_MAX) throw new ValidationError(`livesIn must be text of ${ITEM_MAX} characters or fewer`);
+    out.livesIn = p.livesIn.trim();
+  }
+  return out;
+}
+
+/** Read a stored profile field by field, dropping anything malformed. */
+function readProfile(stored: unknown): Profile {
+  const p = emptyProfile();
+  if (!stored || typeof stored !== 'object') return p;
+  const s = stored as Record<string, unknown>;
+  for (const key of Object.keys(LISTS) as (keyof typeof LISTS)[]) {
+    if (Array.isArray(s[key])) p[key] = cleanList((s[key] as unknown[]).filter((v) => typeof v === 'string')) ?? [];
+  }
+  if (Number.isInteger(s.yearsExperience)) p.yearsExperience = s.yearsExperience as number;
+  if (typeof s.needsSponsorship === 'boolean') p.needsSponsorship = s.needsSponsorship;
+  if (typeof s.livesIn === 'string') p.livesIn = s.livesIn;
+  if (s.filledBy === 'claude' || s.filledBy === 'user') p.filledBy = s.filledBy;
+  if (typeof s.filledAt === 'string') p.filledAt = s.filledAt;
+  return p;
+}
+
 export type JobsRepo = {
   upsert(input: JobInput): { job: Job; created: boolean };
   list(filter?: JobFilter): Job[];
@@ -53,6 +134,17 @@ export type JobsRepo = {
   getTargetCountries(): string[];
   /** Replace the target countries; throws ValidationError unless given an array of known codes. */
   setTargetCountries(codes: unknown): string[];
+  getProfile(): Profile;
+  /** Merge the given fields onto the profile and record who filled it; throws ValidationError. */
+  setProfile(patch: unknown, by: 'claude' | 'user'): Profile;
+  /** Clear what was inferred from the CV (everything but the sponsorship answer), so Claude fills it again. */
+  clearInferredProfile(): Profile;
+  getSetupState(): SetupState;
+  setSetupDone(): void;
+  /** Record that Claude, the extension or Gmail (through Claude) was used; written at most once a minute. */
+  markSeen(what: 'claude' | 'extension' | 'gmail'): void;
+  setGmailConfirmed(value: boolean): void;
+  recordCvPdfUpload(): void;
 };
 
 type JobRow = {
@@ -69,6 +161,20 @@ const SELECT_JOB = `
 
 export function createJobsRepo(db: DatabaseSync, clock: () => Date = () => new Date()): JobsRepo {
   const nowIso = () => clock().toISOString();
+  /** A stored setting, parsed; undefined when it is missing or not valid JSON. */
+  const readSetting = (key: string): unknown => {
+    const r = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
+    if (!r) return undefined;
+    try {
+      return JSON.parse(r.value);
+    } catch {
+      return undefined;
+    }
+  };
+  const writeSetting = (key: string, value: unknown) => {
+    db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+      .run(key, JSON.stringify(value));
+  };
 
   function toJob(row: JobRow): Job {
     const base = row.applied_at ?? row.created_at;
@@ -203,6 +309,56 @@ export function createJobsRepo(db: DatabaseSync, clock: () => Date = () => new D
       return insertEvent(id, type, text, nowIso());
     },
 
+    getProfile() {
+      return readProfile(readSetting('profile'));
+    },
+
+    setProfile(patch, by) {
+      const fields = parseProfilePatch(patch);
+      const next: Profile = { ...readProfile(readSetting('profile')), ...fields, filledBy: by, filledAt: nowIso() };
+      writeSetting('profile', next);
+      return next;
+    },
+
+    clearInferredProfile() {
+      const next: Profile = { ...emptyProfile(), needsSponsorship: readProfile(readSetting('profile')).needsSponsorship };
+      writeSetting('profile', next);
+      return next;
+    },
+
+    getSetupState() {
+      const done = readSetting('setup_done');
+      const isOld = () => this.getBaseCv() !== null || db.prepare('SELECT 1 FROM jobs LIMIT 1').get() !== undefined;
+      const str = (v: unknown) => (typeof v === 'string' ? v : null);
+      const seen = readSetting('seen');
+      const s = (seen && typeof seen === 'object' ? seen : {}) as Record<string, unknown>;
+      return {
+        setupDone: done === true || (done === undefined && isOld()),
+        cvTextAt: str(readSetting('base_cv_text_at')),
+        cvPdfAt: str(readSetting('base_cv_pdf_at')),
+        seen: { claude: str(s.claude), extension: str(s.extension), gmail: str(s.gmail), gmailConfirmed: s.gmailConfirmed === true },
+      };
+    },
+
+    setSetupDone() {
+      writeSetting('setup_done', true);
+    },
+
+    markSeen(what) {
+      const seen = this.getSetupState().seen;
+      const last = seen[what];
+      if (last && clock().getTime() - new Date(last).getTime() < SEEN_EVERY_MS) return;
+      writeSetting('seen', { ...seen, [what]: nowIso() });
+    },
+
+    setGmailConfirmed(value) {
+      writeSetting('seen', { ...this.getSetupState().seen, gmailConfirmed: value });
+    },
+
+    recordCvPdfUpload() {
+      writeSetting('base_cv_pdf_at', nowIso());
+    },
+
     getBaseCv() {
       const r = db.prepare('SELECT markdown FROM base_cv WHERE id = 1').get() as { markdown: string } | undefined;
       return r?.markdown ?? null;
@@ -210,6 +366,7 @@ export function createJobsRepo(db: DatabaseSync, clock: () => Date = () => new D
 
     setBaseCv(markdown) {
       db.prepare('INSERT INTO base_cv (id, markdown) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET markdown = excluded.markdown').run(markdown);
+      writeSetting('base_cv_text_at', nowIso());
     },
 
     getTargetCountries() {
