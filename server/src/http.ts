@@ -1,15 +1,20 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { type JobsRepo, ValidationError } from './jobs.ts';
+import { existsSync } from 'node:fs';
+import { type Job, type JobsRepo, NotFoundError, ValidationError } from './jobs.ts';
 import { isStatus } from './status.ts';
+import { tailoredCvPath } from './cv.ts';
 import { createMcpServer } from './mcp.ts';
 
 export type AppDeps = { repo: JobsRepo; cvDir: string };
 
-/** Only the extension (chrome-extension://) and clients that send no Origin (Claude, curl) may call us. */
+/**
+ * Only the extension (chrome-extension://), the dashboard served by this same server, and clients
+ * that send no Origin (Claude, curl) may call us. The Host guard runs first, so `http://<Host>` is local.
+ */
 function originGuard(req: Request, res: Response, next: NextFunction) {
   const origin = req.headers.origin;
-  if (origin && !origin.startsWith('chrome-extension://')) {
+  if (origin && !origin.startsWith('chrome-extension://') && origin !== `http://${req.headers.host}`) {
     res.status(403).json({ error: 'forbidden origin' });
     return;
   }
@@ -28,7 +33,21 @@ function hostGuard(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
+const MAX_NOTE = 5000;
+
+/** Positive integer ids only; anything else is treated as not found. */
+function parseId(raw: unknown): number | undefined {
+  return typeof raw === 'string' && /^[1-9]\d{0,15}$/.test(raw) ? Number(raw) : undefined;
+}
+
+function notFound(res: Response) {
+  res.status(404).json({ error: 'job not found' });
+}
+
 export function createApp(deps: AppDeps): express.Express {
+  const cvPdfPath = (job: Pick<Job, 'id' | 'company' | 'title'>) => tailoredCvPath(deps.cvDir, job).replace(/\.md$/, '.pdf');
+  const withCv = <T extends Job>(job: T) => ({ ...job, hasCv: existsSync(cvPdfPath(job)) });
+
   const app = express();
   app.disable('x-powered-by');
   app.use(hostGuard);
@@ -59,7 +78,65 @@ export function createApp(deps: AppDeps): express.Express {
       status: status && (isStatus(status) || status === 'ghosted') ? status : undefined,
       company: q('company'),
       search: q('search'),
-    }));
+    }).map(withCv));
+  });
+
+  app.get('/api/jobs/:id', (req, res) => {
+    const id = parseId(req.params.id);
+    const job = id === undefined ? undefined : deps.repo.get(id);
+    if (!job) return notFound(res);
+    res.json(withCv(job));
+  });
+
+  app.post('/api/jobs/:id/status', (req, res) => {
+    const id = parseId(req.params.id);
+    if (id === undefined || !deps.repo.get(id)) return notFound(res);
+    const { status, note } = req.body ?? {};
+    if (!isStatus(status)) {
+      res.status(400).json({ error: 'unknown status' });
+      return;
+    }
+    if (note !== undefined && (typeof note !== 'string' || note.length > MAX_NOTE)) {
+      res.status(400).json({ error: 'note must be text' });
+      return;
+    }
+    try {
+      res.json(deps.repo.updateStatus(id, status, note));
+    } catch (e) {
+      if (e instanceof NotFoundError) return notFound(res);
+      throw e;
+    }
+  });
+
+  app.post('/api/jobs/:id/notes', (req, res) => {
+    const id = parseId(req.params.id);
+    if (id === undefined || !deps.repo.get(id)) return notFound(res);
+    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    if (!text || text.length > MAX_NOTE) {
+      res.status(400).json({ error: 'note must be 1–5000 characters' });
+      return;
+    }
+    try {
+      res.status(201).json(deps.repo.addEvent(id, 'note', text));
+    } catch (e) {
+      if (e instanceof NotFoundError) return notFound(res);
+      throw e;
+    }
+  });
+
+  // The path comes from the stored job, never from the request.
+  app.get('/api/jobs/:id/cv', (req, res) => {
+    const id = parseId(req.params.id);
+    const job = id === undefined ? undefined : deps.repo.get(id);
+    if (!job) return notFound(res);
+    const pdf = cvPdfPath(job);
+    if (!existsSync(pdf)) {
+      res.status(404).json({ error: 'no tailored CV for this job yet' });
+      return;
+    }
+    res.sendFile(pdf, { headers: { 'Content-Type': 'application/pdf', 'Cache-Control': 'no-store' } }, (err) => {
+      if (err && !res.headersSent) res.status(404).json({ error: 'no tailored CV for this job yet' });
+    });
   });
 
   // MCP, stateless: a fresh server + transport per request.
