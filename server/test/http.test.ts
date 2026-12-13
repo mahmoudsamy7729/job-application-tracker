@@ -170,3 +170,17 @@ test('the dashboard\'s own origin may write; other sites may not', () => withSer
   assert.equal(repo.get(j.id)?.status, 'offer');
   assert.equal(repo.get(j.id)?.events.length, 1);
 }));
+
+test('the dashboard page is served with a strict Content-Security-Policy', () => withServer(async (base) => {
+  const res = await fetch(`${base}/`);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type') ?? '', /text\/html/);
+  const csp = res.headers.get('content-security-policy') ?? '';
+  assert.match(csp, /default-src 'self'/);
+  assert.match(csp, /script-src 'self'/);
+  assert.match(csp, /frame-ancestors 'none'/);
+  assert.match(await res.text(), /<title>MY-Tracker<\/title>/);
+  const js = await fetch(`${base}/view.js`);
+  assert.equal(js.status, 200);
+  assert.match(js.headers.get('content-type') ?? '', /javascript/);
+}));

@@ -1,6 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { type Job, type JobsRepo, NotFoundError, ValidationError } from './jobs.ts';
 import { isStatus } from './status.ts';
 import { tailoredCvPath } from './cv.ts';
@@ -34,6 +35,9 @@ function hostGuard(req: Request, res: Response, next: NextFunction) {
 }
 
 const MAX_NOTE = 5000;
+const PUBLIC_DIR = resolve(import.meta.dirname, '..', 'public');
+const CSP = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; " +
+  "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 /** Positive integer ids only; anything else is treated as not found. */
 function parseId(raw: unknown): number | undefined {
@@ -53,6 +57,15 @@ export function createApp(deps: AppDeps): express.Express {
   app.use(hostGuard);
   app.use(originGuard);
   app.use(express.json({ limit: '2mb' }));
+
+  // The dashboard page. Its job text comes from other websites, so scripts may only come from here.
+  app.use(express.static(PUBLIC_DIR, {
+    setHeaders(res) {
+      res.setHeader('Content-Security-Policy', CSP);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'no-cache');
+    },
+  }));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
