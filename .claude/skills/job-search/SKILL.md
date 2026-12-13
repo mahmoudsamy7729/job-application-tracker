@@ -13,8 +13,8 @@ connect, or change anything on the user's account.
 
 - The `my-tracker` MCP server (tools `get_base_cv`, `get_search_settings`, `list_jobs`, `save_job`, `add_note`).
   If those tools are missing, the local server is not running: tell the user to start it and stop.
-- A browser where the user is signed in to LinkedIn: Claude in Chrome (the user's Brave/Chrome). If no
-  browser tool is connected, say so and stop.
+- A browser: Claude in Chrome (the user's Brave/Chrome). LinkedIn sign-in is not needed: the snippets
+  read LinkedIn's public job pages without the user's cookies. If no browser tool is connected, say so and stop.
 
 ## Inputs (the request may override any of these for this run only)
 
@@ -26,9 +26,9 @@ connect, or change anything on the user's account.
 | Jobs to save | about 5 per country |
 
 If the user names countries in the request ("Germany only this time"), use those for this run and do not
-change the saved settings. Their LinkedIn geoIds are in the dashboard list (`GET http://127.0.0.1:4177/api/settings`
-returns every country with its `geoId`). If `get_search_settings` returns no countries, tell the user to pick
-them in the dashboard and stop.
+change the saved settings. Their geoIds are in `get_search_settings`' `available` list; a country not in that
+list isn't supported yet, so say so. If `get_search_settings` returns no countries and the request names none,
+tell the user to pick them in the dashboard and stop.
 
 ## Steps
 
@@ -44,8 +44,7 @@ them in the dashboard and stop.
    re-posters when the employer is unknown (e.g. Jobgether), and drop jobs already tracked
    (URL `https://www.linkedin.com/jobs/view/<id>/`).
 5. **Read each shortlisted job** with the posting snippet (description, seniority, employment type) and judge
-   it against the CV with the fit rules below. Read at most 4 postings per snippet call, and wait a couple of
-   seconds between calls.
+   it against the CV with the fit rules below. Read at most 3 postings per snippet call (see Pace and limits).
 6. **Save each fit** with `save_job`:
    `{ title, company, url: "https://www.linkedin.com/jobs/view/<id>/", description, location, source: "linkedin" }`
    (leave `applied` out: it defaults to false = saved). `description` is the posting snippet's
@@ -76,48 +75,68 @@ LangGraph, evaluation); backend with PostgreSQL/Redis/queues/Docker/AWS; legal-t
 
 ## Snippets
 
-Run these with the browser's JavaScript tool **in the linkedin.com tab** (they use LinkedIn's public job
-pages, the ones shown to logged-out visitors, so they don't touch the user's account). Keep each call under
-~40 seconds.
+Run these with the browser's JavaScript tool **in the linkedin.com tab**. They read LinkedIn's public job
+pages (the ones logged-out visitors see) with `credentials: 'omit'`, so the requests carry none of the
+user's cookies and aren't tied to their account. Keep each call under ~40 seconds.
 
-Search (returns cards):
+**`blocked` in a result means LinkedIn refused (429 = too many requests, or a redirect to a login or
+checkpoint page). Stop the whole run there:** save nothing more, don't retry, and tell the user what you
+got through and that they can run it again later.
 
-```js
-const q = { keywords: 'AI Engineer', geoId: 102890719, f_TPR: 'r604800', sortBy: 'DD', start: 0 };
-const html = await (await fetch('/jobs-guest/jobs/api/seeMoreJobPostings/search?' + new URLSearchParams(q))).text();
-const text = (s) => (s ?? '').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
-html.split(/<li[\s>]/).slice(1).map((card) => ({
-  id: card.match(/urn:li:jobPosting:(\d+)/)?.[1],
-  title: text(card.match(/base-search-card__title[^>]*>([\s\S]*?)<\/h3>/)?.[1]),
-  company: text(card.match(/base-search-card__subtitle[^>]*>([\s\S]*?)<\/h4>/)?.[1]),
-  location: text(card.match(/job-search-card__location[^>]*>([\s\S]*?)<\/span>/)?.[1]),
-  posted: card.match(/<time[^>]*datetime="([^"]+)"/)?.[1],
-})).filter((c) => c.id);
-```
-
-Posting (returns the details of up to 4 jobs):
+Search (returns up to 10 cards, or `{ blocked }`):
 
 ```js
-const ids = ['4501749086'];
-const clean = (s) => s.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|li|ul|ol|h\d)>/gi, '\n').replace(/<li[^>]*>/gi, '• ')
-  .replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;|&apos;/g, "'")
-  .replace(/&quot;/g, '"').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-const out = [];
-for (const id of ids) {
-  const ph = await (await fetch(`/jobs-guest/jobs/api/jobPosting/${id}`)).text();
-  const m1 = (re) => (ph.match(re)?.[1] ?? '').trim().replace(/&amp;/g, '&');
-  out.push({
-    id, url: `https://www.linkedin.com/jobs/view/${id}/`,
-    title: m1(/top-card-layout__title[^>]*>\s*([^<]+?)\s*</), company: m1(/topcard__org-name-link[^>]*>\s*([^<]+?)\s*</),
-    location: m1(/topcard__flavor topcard__flavor--bullet">\s*([^<]+?)\s*</), posted: m1(/posted-time-ago__text[^>]*>\s*([^<]+?)\s*</),
-    criteria: [...ph.matchAll(/job-criteria-subheader">\s*([^<]+?)\s*<\/h3>\s*<span[^>]*>\s*([^<]+?)\s*</g)].map((x) => `${x[1]}: ${x[2]}`),
-    // The browser tool cuts any string longer than ~1500 characters, so the text comes back in parts.
-    descriptionParts: clean(ph.match(/show-more-less-html__markup[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? '').match(/[\s\S]{1,1000}/g) ?? [],
-  });
-  await new Promise((r) => setTimeout(r, 1200));
-}
-out;
+await (async () => {
+  const q = { keywords: 'AI Engineer', geoId: 102890719, f_TPR: 'r604800', sortBy: 'DD', start: 0 };
+  const r = await fetch('/jobs-guest/jobs/api/seeMoreJobPostings/search?' + new URLSearchParams(q), { credentials: 'omit' });
+  if (!r.ok || r.redirected) return { blocked: r.status, url: r.url };
+  const html = await r.text();
+  const decode = (s) => s.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+    .replace(/&(quot|apos|nbsp|lt|gt|amp);/g, (_, n) => ({ quot: '"', apos: "'", nbsp: ' ', lt: '<', gt: '>', amp: '&' })[n]);
+  const text = (s) => decode((s ?? '').replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
+  return html.split(/<li[\s>]/).slice(1).map((card) => ({
+    id: card.match(/urn:li:jobPosting:(\d+)/)?.[1],
+    title: text(card.match(/base-search-card__title[^>]*>([\s\S]*?)<\/h3>/)?.[1]),
+    company: text(card.match(/base-search-card__subtitle[^>]*>([\s\S]*?)<\/h4>/)?.[1]),
+    location: text(card.match(/job-search-card__location[^>]*>([\s\S]*?)<\/span>/)?.[1]),
+    posted: card.match(/<time[^>]*datetime="([^"]+)"/)?.[1],
+  })).filter((c) => c.id);
+})();
 ```
+
+Posting (details of up to 3 jobs; stops at the first `blocked`):
+
+```js
+await (async () => {
+  const ids = ['4501749086'];
+  const decode = (s) => s.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+    .replace(/&(quot|apos|nbsp|lt|gt|amp);/g, (_, n) => ({ quot: '"', apos: "'", nbsp: ' ', lt: '<', gt: '>', amp: '&' })[n]);
+  const text = (s) => decode((s ?? '').replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
+  const body = (s) => decode(s.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|li|ul|ol|h\d)>/gi, '\n')
+    .replace(/<li[^>]*>/gi, '• ').replace(/<[^>]+>/g, '')).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  const out = [];
+  for (const id of ids) {
+    const r = await fetch(`/jobs-guest/jobs/api/jobPosting/${id}`, { credentials: 'omit' });
+    if (!r.ok || r.redirected) { out.push({ id, blocked: r.status, url: r.url }); break; }
+    const ph = await r.text();
+    const m1 = (re) => text(ph.match(re)?.[1]);
+    out.push({
+      id, url: `https://www.linkedin.com/jobs/view/${id}/`,
+      title: m1(/top-card-layout__title[^>]*>([\s\S]*?)<\/h\d>/), company: m1(/topcard__org-name-link[^>]*>([\s\S]*?)<\/a>/),
+      location: m1(/topcard__flavor topcard__flavor--bullet"[^>]*>([\s\S]*?)<\/span>/), posted: m1(/posted-time-ago__text[^>]*>([\s\S]*?)<\/span>/),
+      criteria: [...ph.matchAll(/job-criteria-subheader[^>]*>([\s\S]*?)<\/h3>\s*<span[^>]*>([\s\S]*?)<\/span>/g)].map((x) => `${text(x[1])}: ${text(x[2])}`),
+      // The browser tool cuts any string longer than ~1500 characters, so the text comes back in parts.
+      descriptionParts: body(ph.match(/show-more-less-html__markup[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? '').match(/[\s\S]{1,1000}/g) ?? [],
+    });
+    await new Promise((res) => setTimeout(res, 4000));
+  }
+  return out;
+})();
+```
+
+Never save a job whose `descriptionParts` is empty: read it again later or skip it.
 
 If these return nothing (LinkedIn changed its pages), fall back to opening
 `https://www.linkedin.com/jobs/search/?keywords=<kw>&geoId=<geoId>&f_TPR=r604800&sortBy=DD` and
@@ -126,7 +145,7 @@ snippets need updating.
 
 ## Pace and limits
 
-- One LinkedIn tab, at most ~4 requests in a burst, a short pause between calls, and no more than about
-  60 postings read per run.
-- Stop at once on a login wall, checkpoint, captcha, or HTTP 429 and tell the user; do not retry.
+- One LinkedIn tab, at most 3 postings per call, about 10 seconds between calls, and no more than about
+  40 requests per run. LinkedIn throttles cookie-less requests quickly, so fewer, slower reads go further.
+- Stop at once on `blocked`, a login wall, checkpoint, or captcha and tell the user; do not retry.
 - Close the tab when you're done.

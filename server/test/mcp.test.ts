@@ -122,3 +122,27 @@ test('get_search_settings returns the target countries with LinkedIn ids', () =>
   assert.deepEqual(empty.countries, []);
   assert.match(empty.note, /Search settings/);
 }));
+
+test('save_job leaves an already tracked job untouched', () => withClient(async (client, repo) => {
+  const { job } = repo.upsert({
+    title: 'Senior Engineer', company: 'Acme', url: 'https://www.linkedin.com/jobs/view/999/', description: 'The full original posting text',
+  });
+  repo.updateStatus(job.id, 'interview');
+  const body = json(await call(client, 'save_job', {
+    title: 'Eng (re)', company: 'Acme BV', url: 'https://nl.linkedin.com/jobs/view/999/?trk=x', description: 'short',
+  }));
+  assert.equal(body.created, false);
+  assert.equal(body.job.id, job.id);
+  const after = repo.get(job.id)!;
+  assert.equal(after.title, 'Senior Engineer');
+  assert.equal(after.company, 'Acme');
+  assert.equal(after.description, 'The full original posting text');
+  assert.equal(after.status, 'interview');
+}));
+
+test('get_search_settings also lists every available country', () => withClient(async (client, repo) => {
+  repo.setTargetCountries([]);
+  const body = json(await call(client, 'get_search_settings'));
+  assert.equal(body.available.length, 26);
+  assert.deepEqual(body.available.find((c: { code: string }) => c.code === 'DE'), { code: 'DE', name: 'Germany', geoId: 101282230 });
+}));

@@ -43,6 +43,8 @@ export type JobsRepo = {
   upsert(input: JobInput): { job: Job; created: boolean };
   list(filter?: JobFilter): Job[];
   get(id: number): (Job & { events: JobEvent[] }) | undefined;
+  /** The tracked job with this posting link (same normalisation as upsert); throws ValidationError for a bad link. */
+  findByUrl(url: string): Job | undefined;
   updateStatus(id: number, status: Status, note?: string): Job;
   addEvent(id: number, type: EventType, text: string): JobEvent;
   getBaseCv(): string | null;
@@ -176,6 +178,17 @@ export function createJobsRepo(db: DatabaseSync, clock: () => Date = () => new D
       const events = (db.prepare('SELECT * FROM events WHERE job_id = ? ORDER BY at, id').all(id) as EventRow[])
         .map((e) => ({ id: e.id, jobId: e.job_id, at: e.at, type: e.type, text: e.text }));
       return { ...toJob(r), events };
+    },
+
+    findByUrl(raw) {
+      let url: string;
+      try {
+        url = normalizeUrl(raw ?? '');
+      } catch {
+        throw new ValidationError('url must be an http(s) link');
+      }
+      const r = db.prepare(`${SELECT_JOB} WHERE j.url = ?`).get(url) as JobRow | undefined;
+      return r ? toJob(r) : undefined;
     },
 
     updateStatus(id, status, note) {
