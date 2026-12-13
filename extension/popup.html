@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <form id="form" novalidate>
+    <h1>Save job</h1>
+    <label>Title <span class="req">*</span><input id="title" required dir="auto"></label>
+    <label>Company <span class="req">*</span><input id="company" required dir="auto"></label>
+    <label>Location<input id="location" dir="auto"></label>
+    <label>URL<input id="url" type="url"></label>
+    <label>Description<textarea id="description" rows="6" dir="auto"></textarea></label>
+
+    <fieldset class="choice">
+      <label><input type="radio" name="applied" value="yes" checked> Applied already</label>
+      <label><input type="radio" name="applied" value="no"> Apply later</label>
+    </fieldset>
+
+    <button id="save" type="submit" disabled>Save</button>
+    <p id="status" role="status"></p>
+    <p id="pending" class="muted"></p>
+  </form>
+  <script src="queue.js"></script>
+  <script src="common.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
