@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { displayStatus, type DisplayStatus, type Status } from './status.ts';
 import { normalizeUrl } from './url.ts';
-import { COUNTRIES, DEFAULT_COUNTRIES, knownCodes } from './countries.ts';
+import { COUNTRIES, DEFAULT_COUNTRIES, countryCodeOf, knownCodes } from './countries.ts';
 
 export type JobInput = {
   title: string;
@@ -45,7 +45,6 @@ export type Profile = {
   yearsExperience: number | null;
   languages: string[];
   skills: string[];
-  needsSponsorship: boolean | null;
   livesIn: string;
   filledBy: 'claude' | 'user' | null;
   filledAt: string | null;
@@ -54,7 +53,7 @@ export type Seen = { claude: string | null; extension: string | null; gmail: str
 export type SetupState = { setupDone: boolean; cvTextAt: string | null; cvPdfAt: string | null; seen: Seen };
 
 const emptyProfile = (): Profile => ({
-  titles: [], yearsExperience: null, languages: [], skills: [], needsSponsorship: null, livesIn: '', filledBy: null, filledAt: null,
+  titles: [], yearsExperience: null, languages: [], skills: [], livesIn: '', filledBy: null, filledAt: null,
 });
 const LISTS = { titles: { min: 1, max: 8 }, languages: { min: 0, max: 10 }, skills: { min: 0, max: 20 } } as const;
 const ITEM_MAX = 60;
@@ -93,10 +92,6 @@ function parseProfilePatch(patch: unknown): Partial<Profile> {
     }
     out.yearsExperience = y as number | null;
   }
-  if (p.needsSponsorship !== undefined) {
-    if (p.needsSponsorship !== null && typeof p.needsSponsorship !== 'boolean') throw new ValidationError('needsSponsorship must be true or false');
-    out.needsSponsorship = p.needsSponsorship as boolean | null;
-  }
   if (p.livesIn !== undefined) {
     if (typeof p.livesIn !== 'string' || p.livesIn.trim().length > ITEM_MAX) throw new ValidationError(`livesIn must be text of ${ITEM_MAX} characters or fewer`);
     out.livesIn = p.livesIn.trim();
@@ -113,7 +108,6 @@ function readProfile(stored: unknown): Profile {
     if (Array.isArray(s[key])) p[key] = cleanList((s[key] as unknown[]).filter((v) => typeof v === 'string')) ?? [];
   }
   if (Number.isInteger(s.yearsExperience)) p.yearsExperience = s.yearsExperience as number;
-  if (typeof s.needsSponsorship === 'boolean') p.needsSponsorship = s.needsSponsorship;
   if (typeof s.livesIn === 'string') p.livesIn = s.livesIn;
   if (s.filledBy === 'claude' || s.filledBy === 'user') p.filledBy = s.filledBy;
   if (typeof s.filledAt === 'string') p.filledAt = s.filledAt;
@@ -132,12 +126,20 @@ export type JobsRepo = {
   setBaseCv(markdown: string): void;
   /** Codes of the countries the job search targets (see countries.ts), in list order. */
   getTargetCountries(): string[];
-  /** Replace the target countries; throws ValidationError unless given an array of known codes. */
-  setTargetCountries(codes: unknown): string[];
+  /**
+   * Replace the target countries, and save any visa answers given ({ code: needs a visa there }); throws
+   * ValidationError unless given an array of known codes and, if any, a map of known codes to true/false.
+   */
+  setTargetCountries(codes: unknown, needsVisa?: unknown): string[];
+  /**
+   * Whether the user needs a visa (sponsorship) to work in each supported country: their saved answer, else
+   * no for the country they live in and yes everywhere else.
+   */
+  getVisaNeeds(): Record<string, boolean>;
   getProfile(): Profile;
   /** Merge the given fields onto the profile and record who filled it; throws ValidationError. */
   setProfile(patch: unknown, by: 'claude' | 'user'): Profile;
-  /** Clear what was inferred from the CV (everything but the sponsorship answer), so Claude fills it again. */
+  /** Clear what was inferred from the CV, so Claude fills it again (the visa answers stay with the countries). */
   clearInferredProfile(): Profile;
   getSetupState(): SetupState;
   setSetupDone(): void;
@@ -232,6 +234,31 @@ export function createJobsRepo(db: DatabaseSync, clock: () => Date = () => new D
     }
   }
 
+  /** The saved per-country visa answers. */
+  const readVisa = (): Record<string, boolean> => {
+    const v = readSetting('country_visa');
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+    return Object.fromEntries(Object.entries(v).filter(([k, x]) => typeof x === 'boolean' && COUNTRIES.some((c) => c.code === k)));
+  };
+
+  // The visa question used to be one answer for every country. Give that answer to each country selected
+  // then, and drop it from the profile.
+  const legacy = readSetting('profile') as Record<string, unknown> | undefined;
+  if (legacy && typeof legacy === 'object' && 'needsSponsorship' in legacy) {
+    transaction(() => {
+      const { needsSponsorship, ...rest } = legacy;
+      if (typeof needsSponsorship === 'boolean') {
+        const visa = readVisa();
+        const selected = readSetting('target_countries');
+        for (const code of Array.isArray(selected) ? selected : []) {
+          if (typeof code === 'string' && COUNTRIES.some((c) => c.code === code) && visa[code] === undefined) visa[code] = needsSponsorship;
+        }
+        if (Object.keys(visa).length) writeSetting('country_visa', visa);
+      }
+      writeSetting('profile', rest);
+    });
+  }
+
   // Decide once, when this version first opens the database, whether it is a new install. A later job or CV
   // (e.g. saved with the extension before finishing setup) must not skip the setup wizard.
   if (readSetting('setup_done') === undefined) {
@@ -323,17 +350,13 @@ export function createJobsRepo(db: DatabaseSync, clock: () => Date = () => new D
     setProfile(patch, by) {
       const fields = parseProfilePatch(patch);
       const current = readProfile(readSetting('profile'));
-      // Answering only the sponsorship question doesn't make the rest of the profile the user's own work.
-      const onlySponsorship = Object.keys(fields).every((k) => k === 'needsSponsorship');
-      const next: Profile = onlySponsorship
-        ? { ...current, ...fields }
-        : { ...current, ...fields, filledBy: by, filledAt: nowIso() };
+      const next: Profile = { ...current, ...fields, filledBy: by, filledAt: nowIso() };
       writeSetting('profile', next);
       return next;
     },
 
     clearInferredProfile() {
-      const next: Profile = { ...emptyProfile(), needsSponsorship: readProfile(readSetting('profile')).needsSponsorship };
+      const next: Profile = emptyProfile();
       writeSetting('profile', next);
       return next;
     },
@@ -391,16 +414,33 @@ export function createJobsRepo(db: DatabaseSync, clock: () => Date = () => new D
       return Array.isArray(stored) ? knownCodes(stored.filter((c): c is string => typeof c === 'string')) : [...DEFAULT_COUNTRIES];
     },
 
-    setTargetCountries(codes) {
+    setTargetCountries(codes, needsVisa) {
       if (!Array.isArray(codes) || !codes.every((c) => typeof c === 'string')) {
         throw new ValidationError('countries must be a list of country codes');
       }
-      const unknown = codes.filter((c) => !COUNTRIES.some((k) => k.code === c));
+      const known = (c: string) => COUNTRIES.some((k) => k.code === c);
+      const unknown = codes.filter((c) => !known(c));
       if (unknown.length) throw new ValidationError(`unknown country code: ${unknown.join(', ')}`);
+      if (needsVisa !== undefined) {
+        if (!needsVisa || typeof needsVisa !== 'object' || Array.isArray(needsVisa)) {
+          throw new ValidationError('needsVisa must map country codes to true or false');
+        }
+        const entries = Object.entries(needsVisa);
+        const bad = entries.filter(([k, v]) => !known(k) || typeof v !== 'boolean').map(([k]) => k);
+        if (bad.length) throw new ValidationError(`needsVisa must map country codes to true or false: ${bad.join(', ')}`);
+      }
       const clean = knownCodes(codes);
-      db.prepare("INSERT INTO settings (key, value) VALUES ('target_countries', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
-        .run(JSON.stringify(clean));
+      transaction(() => {
+        writeSetting('target_countries', clean);
+        if (needsVisa !== undefined) writeSetting('country_visa', { ...readVisa(), ...(needsVisa as Record<string, boolean>) });
+      });
       return clean;
+    },
+
+    getVisaNeeds() {
+      const saved = readVisa();
+      const home = countryCodeOf(readProfile(readSetting('profile')).livesIn);
+      return Object.fromEntries(COUNTRIES.map((c) => [c.code, saved[c.code] ?? c.code !== home]));
     },
   };
 }

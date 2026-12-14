@@ -36,6 +36,23 @@ export const COUNTRIES: readonly Country[] = [
 
 export const DEFAULT_COUNTRIES: readonly string[] = [];
 
+/** Other names people write for a country, lower case. */
+const ALIASES: Readonly<Record<string, readonly string[]>> = {
+  NL: ['the netherlands', 'holland'],
+  GB: ['uk', 'great britain', 'britain', 'england', 'scotland', 'wales'],
+  AE: ['uae', 'emirates', 'the uae', 'the united arab emirates'],
+  US: ['usa', 'us', 'america', 'united states of america', 'the united states'],
+  SA: ['ksa'],
+};
+
+/** The code of the country a free-text place names ("Germany", "UK", "de"), or null when it is none of ours. */
+export function countryCodeOf(place: string): string | null {
+  const p = place.trim().toLowerCase();
+  if (!p) return null;
+  const c = COUNTRIES.find((k) => k.code.toLowerCase() === p || k.name.toLowerCase() === p || ALIASES[k.code]?.includes(p));
+  return c?.code ?? null;
+}
+
 /** The known codes among `codes`, once each, in COUNTRIES order. */
 export function knownCodes(codes: readonly string[]): string[] {
   const wanted = new Set(codes);

@@ -175,11 +175,6 @@ export function cleanList(items, max) {
   return out.slice(0, max);
 }
 
-/** The job search can run once it has titles and the sponsorship answer. @param {{ titles: string[], needsSponsorship: boolean | null }} p */
-export function profileComplete(p) {
-  return p.titles.length > 0 && p.needsSponsorship !== null;
-}
-
 /**
  * The profile fields the person actually changed, so a save never overwrites what Claude filled with values
  * the form only happened to show.

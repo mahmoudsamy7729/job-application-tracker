@@ -31,8 +31,6 @@ const SETTINGS_URL = 'http://127.0.0.1:4177/#/settings';
 const FILL_PROFILE = 'The job-search profile is empty. From the base CV, infer 2–5 job titles the person fits (from recent roles and stack), '
   + 'total years of professional experience, the languages listed, main skills and domains, and the country they live in; call set_profile '
   + `with them; then tell the user what you filled and that they can change it in the dashboard (Settings: ${SETTINGS_URL}).`;
-const ASK_SPONSORSHIP = 'Ask the user whether they need visa sponsorship to work in their target countries and save the answer with '
-  + 'set_profile (confirmedByUser: true). Do not guess it from the CV.';
 const PICK_COUNTRIES = `No target countries are selected. Ask the user to pick them in the dashboard: Settings → Target countries (${SETTINGS_URL}).`;
 
 export function createMcpServer({ repo, cvDir, dataDir }: AppDeps): McpServer {
@@ -95,19 +93,36 @@ export function createMcpServer({ repo, cvDir, dataDir }: AppDeps): McpServer {
   }));
 
   server.registerTool('get_search_settings', {
-    description: "Get the countries the user wants to find jobs in (chosen in the dashboard's Search settings), each with its LinkedIn geoId for search links like https://www.linkedin.com/jobs/search/?keywords=AI%20Engineer&geoId=<geoId>&f_TPR=r604800&sortBy=DD. `available` lists every supported country with its geoId, for when the user names other countries for one search.",
+    description: "Get the countries the user wants to find jobs in (chosen in the dashboard's Search settings), each with its LinkedIn geoId for search links like https://www.linkedin.com/jobs/search/?keywords=AI%20Engineer&geoId=<geoId>&f_TPR=r604800&sortBy=DD and needsVisa: whether the user needs visa sponsorship to work there (their answer in Settings; unanswered = yes, except the country they live in). `available` lists every supported country the same way, for when the user names other countries for one search.",
     inputSchema: {},
-  }, guard(() => {
+  }, guard(() => searchSettings()));
+
+  const searchSettings = () => {
     const selected = new Set(repo.getTargetCountries());
-    const countries = COUNTRIES.filter((c) => selected.has(c.code));
-    const available = [...COUNTRIES];
+    const visa = repo.getVisaNeeds();
+    const withVisa = (c: (typeof COUNTRIES)[number]) => ({ ...c, needsVisa: visa[c.code] ?? true });
+    const countries = COUNTRIES.filter((c) => selected.has(c.code)).map(withVisa);
+    const available = COUNTRIES.map(withVisa);
     const profile = repo.getProfile();
     const notes = [
       ...(countries.length ? [] : [PICK_COUNTRIES]),
       ...(profile.titles.length ? [] : [FILL_PROFILE]),
-      ...(profile.needsSponsorship === null ? [ASK_SPONSORSHIP] : []),
     ];
     return notes.length ? { countries, available, profile, notes } : { countries, available, profile };
+  };
+
+  server.registerTool('set_visa_needs', {
+    description: 'Save whether the user needs visa sponsorship to work in some countries, e.g. { "AE": false, "DE": true }. Only the '
+      + "user's own answer in this chat (confirmedByUser: true); never guess it from the CV. Other countries keep their answer, and the "
+      + 'target countries do not change. Returns the search settings.',
+    inputSchema: {
+      needsVisa: z.record(z.string(), z.boolean()).describe('Country code → whether the user needs a visa there'),
+      confirmedByUser: z.boolean().optional().describe('true only when the user said it themselves in this chat'),
+    },
+  }, guard(({ needsVisa, confirmedByUser }) => {
+    if (confirmedByUser !== true) throw new Error('Ask the user and save only their own answer, with confirmedByUser: true.');
+    repo.setTargetCountries(repo.getTargetCountries(), needsVisa);
+    return searchSettings();
   }));
 
   server.registerTool('get_base_cv', {
@@ -136,22 +151,15 @@ export function createMcpServer({ repo, cvDir, dataDir }: AppDeps): McpServer {
   const list = z.array(z.string());
   server.registerTool('set_profile', {
     description: "Save the user's job-search profile, used to pick search keywords and judge fit. Fill it from the base CV when it is "
-      + 'empty (get_search_settings says so); only the fields you give change. needsSponsorship is saved only with confirmedByUser: true, '
-      + 'after the user answered the question themselves.',
+      + 'empty (get_search_settings says so); only the fields you give change. Visa needs are per country: see set_visa_needs.',
     inputSchema: {
       titles: list.optional().describe('2–5 job titles to search for, e.g. ["AI Engineer", "Python Developer"]'),
       yearsExperience: z.number().int().nullable().optional().describe('Total years of professional experience'),
       languages: list.optional().describe('Languages the user speaks, e.g. ["English", "Arabic"]'),
       skills: list.optional().describe('Main skills, tools and domains from the CV'),
       livesIn: z.string().optional().describe('Country the user lives in now'),
-      needsSponsorship: z.boolean().optional().describe("Whether they need visa sponsorship; only the user's own answer"),
-      confirmedByUser: z.boolean().optional().describe('true only when the user answered the sponsorship question in this chat'),
     },
-  }, guard(({ needsSponsorship, confirmedByUser, ...rest }) => {
-    const ignore = needsSponsorship !== undefined && confirmedByUser !== true;
-    const profile = repo.setProfile(ignore || needsSponsorship === undefined ? rest : { ...rest, needsSponsorship }, 'claude');
-    return ignore ? { profile, ignored: ['needsSponsorship'] } : { profile };
-  }));
+  }, guard((args) => ({ profile: repo.setProfile(args, 'claude') })));
 
   server.registerTool('save_tailored_cv', {
     description: 'Save a CV tailored to this job: the full CV in markdown, based on get_base_cv. Keep every fact true; reorder, reword and emphasise to match the job description. Produces a PDF; returns its path to give the user.',

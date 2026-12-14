@@ -193,8 +193,62 @@ test('a stored code that is no longer in the list is dropped on read', () => {
   assert.deepEqual(createJobsRepo(db).getTargetCountries(), ['NL']);
 });
 
+test('a visa is needed everywhere by default, except where the user lives', () => {
+  const { repo } = setup();
+  const v = repo.getVisaNeeds();
+  assert.equal(Object.keys(v).length, 26);
+  assert.ok(Object.values(v).every((x) => x === true));
+  repo.setProfile({ titles: ['AI Engineer'], livesIn: ' germany ' }, 'user');
+  assert.equal(repo.getVisaNeeds().DE, false);
+  assert.equal(repo.getVisaNeeds().NL, true);
+  for (const [livesIn, code] of [['UK', 'GB'], ['UAE', 'AE'], ['USA', 'US'], ['NL', 'NL'], ['The Netherlands', 'NL']]) {
+    repo.setProfile({ livesIn }, 'user');
+    assert.equal(repo.getVisaNeeds()[code], false, livesIn);
+  }
+});
+
+test('setTargetCountries saves the visa answer per country and keeps it when a country is unticked', () => {
+  const db = openDb(':memory:');
+  const repo = createJobsRepo(db);
+  assert.deepEqual(repo.setTargetCountries(['NL', 'AE'], { NL: true, AE: false }), ['NL', 'AE']);
+  assert.equal(createJobsRepo(db).getVisaNeeds().AE, false);
+  assert.equal(createJobsRepo(db).getVisaNeeds().NL, true);
+  repo.setTargetCountries(['NL']);
+  assert.equal(repo.getVisaNeeds().AE, false);
+  // A saved answer wins over the default from where the user lives.
+  repo.setProfile({ titles: ['X'], livesIn: 'Netherlands' }, 'user');
+  assert.equal(repo.getVisaNeeds().NL, true);
+});
+
+test('setTargetCountries rejects bad visa answers and changes nothing', () => {
+  const { repo } = setup();
+  for (const bad of ['yes', [], { XX: true }, { NL: 'yes' }, { NL: null }]) {
+    assert.throws(() => repo.setTargetCountries(['NL'], bad), ValidationError, JSON.stringify(bad));
+  }
+  assert.deepEqual(repo.getTargetCountries(), []);
+  assert.equal(repo.getVisaNeeds().NL, true);
+});
+
+test('the old single sponsorship answer moves to each selected country', () => {
+  const db = openDb(':memory:');
+  db.prepare("INSERT INTO settings (key, value) VALUES ('target_countries', ?)").run(JSON.stringify(['NL', 'DE']));
+  db.prepare("INSERT INTO settings (key, value) VALUES ('profile', ?)").run(JSON.stringify({ titles: ['AI Engineer'], needsSponsorship: false, livesIn: 'Egypt' }));
+  const repo = createJobsRepo(db);
+  assert.equal(repo.getVisaNeeds().NL, false);
+  assert.equal(repo.getVisaNeeds().DE, false);
+  assert.equal(repo.getVisaNeeds().IE, true);
+  assert.deepEqual(repo.getProfile().titles, ['AI Engineer']);
+  assert.ok(!('needsSponsorship' in JSON.parse((db.prepare("SELECT value FROM settings WHERE key = 'profile'").get() as { value: string }).value)));
+  // An unanswered (null) old question moves nothing.
+  const db2 = openDb(':memory:');
+  db2.prepare("INSERT INTO settings (key, value) VALUES ('target_countries', ?)").run(JSON.stringify(['NL']));
+  db2.prepare("INSERT INTO settings (key, value) VALUES ('profile', ?)").run(JSON.stringify({ titles: ['X'], needsSponsorship: null }));
+  assert.equal(createJobsRepo(db2).getVisaNeeds().NL, true);
+  assert.equal(db2.prepare("SELECT 1 FROM settings WHERE key = 'country_visa'").get(), undefined);
+});
+
 const EMPTY_PROFILE = {
-  titles: [], yearsExperience: null, languages: [], skills: [], needsSponsorship: null, livesIn: '', filledBy: null, filledAt: null,
+  titles: [], yearsExperience: null, languages: [], skills: [], livesIn: '', filledBy: null, filledAt: null,
 };
 
 test('profile starts empty', () => {
@@ -210,9 +264,9 @@ test('setProfile merges, records who filled it, and persists', () => {
   assert.equal(p1.yearsExperience, 3);
   assert.equal(p1.filledBy, 'claude');
   assert.equal(p1.filledAt, '2026-12-01T10:00:00.000Z');
-  const p2 = repo.setProfile({ needsSponsorship: true, livesIn: 'Egypt' }, 'user');
+  const p2 = repo.setProfile({ livesIn: 'Egypt' }, 'user');
   assert.deepEqual(p2.titles, ['AI Engineer']);
-  assert.equal(p2.needsSponsorship, true);
+  assert.equal(p2.livesIn, 'Egypt');
   assert.equal(p2.filledBy, 'user');
   assert.deepEqual(createJobsRepo(db).getProfile(), p2);
 });
@@ -226,7 +280,7 @@ test('setProfile rejects bad input and changes nothing', () => {
   const bad: unknown[] = [
     null, 'x', [], { titles: 'AI' }, { titles: [] }, { titles: many(9) }, { titles: ['x'.repeat(61)] }, { titles: ['  '] },
     { yearsExperience: 51 }, { yearsExperience: -1 }, { yearsExperience: 2.5 }, { yearsExperience: '3' },
-    { languages: many(11) }, { skills: many(21) }, { needsSponsorship: 'yes' }, { livesIn: 'x'.repeat(61) },
+    { languages: many(11) }, { skills: many(21) }, { livesIn: 'x'.repeat(61) },
     { livesIn: 3 },
   ];
   for (const b of bad) {
@@ -242,13 +296,13 @@ test('setProfile trims and de-duplicates list items', () => {
   assert.deepEqual(p.languages, ['English']);
 });
 
-test('clearInferredProfile keeps the sponsorship answer', () => {
+test('clearInferredProfile empties the profile and keeps the visa answers', () => {
   const { repo } = setup();
-  repo.setProfile({
-    titles: ['AI Engineer'], yearsExperience: 3, languages: ['English'], skills: ['Python'], livesIn: 'Egypt', needsSponsorship: true,
-  }, 'user');
-  assert.deepEqual(repo.clearInferredProfile(), { ...EMPTY_PROFILE, needsSponsorship: true });
-  assert.deepEqual(repo.getProfile(), { ...EMPTY_PROFILE, needsSponsorship: true });
+  repo.setTargetCountries(['DE'], { DE: false });
+  repo.setProfile({ titles: ['AI Engineer'], yearsExperience: 3, languages: ['English'], skills: ['Python'], livesIn: 'Egypt' }, 'user');
+  assert.deepEqual(repo.clearInferredProfile(), EMPTY_PROFILE);
+  assert.deepEqual(repo.getProfile(), EMPTY_PROFILE);
+  assert.equal(repo.getVisaNeeds().DE, false);
 });
 
 test('a stored corrupt profile reads as empty', () => {
@@ -282,18 +336,6 @@ test('activity on a fresh install does not skip the setup', () => {
   repo.upsert(acme);
   repo.setBaseCv('# CV');
   assert.equal(repo.getSetupState().setupDone, false);
-});
-
-test('answering only the sponsorship question keeps who filled the profile', () => {
-  let now = new Date('2026-12-01T10:00:00Z');
-  const repo = createJobsRepo(openDb(':memory:'), () => now);
-  repo.setProfile({ titles: ['AI Engineer'] }, 'claude');
-  now = new Date('2026-12-02T10:00:00Z');
-  const p = repo.setProfile({ needsSponsorship: false }, 'user');
-  assert.equal(p.needsSponsorship, false);
-  assert.equal(p.filledBy, 'claude');
-  assert.equal(p.filledAt, '2026-12-01T10:00:00.000Z');
-  assert.equal(repo.setProfile({ titles: ['X'] }, 'user').filledBy, 'user');
 });
 
 test('setSetupDone sticks', () => {

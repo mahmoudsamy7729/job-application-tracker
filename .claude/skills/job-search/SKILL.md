@@ -11,8 +11,8 @@ connect, or change anything on the user's account.
 
 ## What you need
 
-- The `my-tracker` MCP server (tools `get_base_cv`, `set_base_cv`, `get_search_settings`, `set_profile`, `list_jobs`,
-  `save_job`, `add_note`).
+- The `my-tracker` MCP server (tools `get_base_cv`, `set_base_cv`, `get_search_settings`, `set_profile`,
+  `set_visa_needs`, `list_jobs`, `save_job`, `add_note`).
   If those tools are missing, the local server is not running: tell the user to start it and stop.
 - A browser where the user is **signed in to LinkedIn**: Claude in Chrome (the user's Brave/Chrome). You read
   LinkedIn's normal job search the way the user would, in their session, so go slowly (see Pace and limits).
@@ -34,8 +34,9 @@ tell the user to pick them in the dashboard and stop.
 
 ## Setup only ("set up my job search")
 
-Do step 1 below and nothing else: read the CV, fill the profile, ask the sponsorship question, and report.
-Don't open LinkedIn.
+Do step 1 below and nothing else: read the CV, fill the profile, and report. In the report, list the target
+countries with whether each is treated as needing a visa (`needsVisa`), and say the user can change that per
+country in Settings → Target countries, or tell you. Don't open LinkedIn.
 
 ## Steps
 
@@ -47,8 +48,10 @@ Don't open LinkedIn.
    - If the profile is empty (`get_search_settings` `notes` says so), infer it from the CV: 2–5 job titles the
      person fits, total years of professional experience, languages, main skills, and the country they live
      in. Save it with `set_profile` and tell the user what you filled and that they can change it in Settings.
-   - If `profile.needsSponsorship` is null, ask the user whether they need visa sponsorship in their target
-     countries, wait for the answer, and save it with `set_profile` and `confirmedByUser: true`. Never guess it.
+   - Each country has `needsVisa`: whether the user needs visa sponsorship to work there. It is their answer
+     from Settings, or a default (yes everywhere except the country they live in). If the user tells you in
+     chat that they need or don't need a visa somewhere, save it with `set_visa_needs` and
+     `confirmedByUser: true`. Never guess it from the CV.
    - If no countries are selected and the request names none, tell the user to pick them in the dashboard and
      stop.
 
@@ -87,9 +90,9 @@ Don't open LinkedIn.
 These come from the profile (`get_search_settings` → `profile`); the user changes them in Settings.
 
 Skip when the posting says any of these:
-- **Visa / right to work** (only if `needsSponsorship` is true): "no visa sponsorship", "must be
-  authorized/eligible to work in <country>", "EU passport / Stamp 4", "permanent resident or citizen",
-  "legally eligible to work in <country>".
+- **Visa / right to work** (only when the job's country has `needsVisa: true`; judge each country on its
+  own): "no visa sponsorship", "must be authorized/eligible to work in <country>", "EU passport / Stamp 4",
+  "permanent resident or citizen", "legally eligible to work in <country>".
 - **Language:** requires a language that isn't in `profile.languages` (a posting written in a language the
   user doesn't have usually means it's required, so skip it). If `profile.languages` is empty, use the
   languages the CV lists, or English if it lists none; never skip everything because the list is empty.
@@ -103,8 +106,8 @@ Skip when the posting says any of these:
   that). On-site and hybrid roles in a target country are judged by the other rules.
 
 Keep (strong signals): the posting's main stack matches `profile.skills` (the more, the better); the domain
-matches the CV's recent work; and, when `needsSponsorship` is true, "we sponsor visas", "relocation support",
-or a recognised sponsor (e.g. "kennismigrant" in the Netherlands).
+matches the CV's recent work; and, in a country with `needsVisa: true`, "we sponsor visas", "relocation
+support", or a recognised sponsor (e.g. "kennismigrant" in the Netherlands).
 
 ## Snippets
 

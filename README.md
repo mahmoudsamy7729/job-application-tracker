@@ -29,8 +29,9 @@ Everything stays on your computer: `data/tracker.db` (jobs), `cvs/` (tailored CV
 6. **Finish setup in the dashboard:** open <http://127.0.0.1:4177/>. The first time, it walks you through
    uploading your CV (PDF), your job-search profile, your target countries and the connections above. For the
    profile, say *"set up my job search"* in a Claude Code session in this folder: Claude reads your CV, fills
-   in your job titles, experience, languages and skills, and asks whether you need visa sponsorship. You can
-   change all of it later under **Settings**.
+   in your job titles, experience, languages, skills and where you live. With each target country you tick
+   whether you need a visa there (it starts ticked everywhere except where you live). You can change all of it
+   later under **Settings**.
 
 ## Daily use
 

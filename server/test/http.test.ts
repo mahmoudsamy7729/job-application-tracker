@@ -219,7 +219,7 @@ test('GET /api/settings lists every country, none selected on a fresh install', 
   const { countries } = await res.json();
   assert.equal(countries.length, 26);
   assert.deepEqual(countries.filter((c: { selected: boolean }) => c.selected).map((c: { code: string }) => c.code), []);
-  assert.deepEqual(countries[0], { code: 'NL', name: 'Netherlands', geoId: 102890719, selected: false });
+  assert.deepEqual(countries[0], { code: 'NL', name: 'Netherlands', geoId: 102890719, selected: false, needsVisa: true });
 }));
 
 test('PUT /api/settings changes the selection', () => withServer(async (base, repo) => {
@@ -230,8 +230,18 @@ test('PUT /api/settings changes the selection', () => withServer(async (base, re
   assert.deepEqual(repo.getTargetCountries(), ['DE']);
 }));
 
+test('PUT /api/settings saves the visa answer per country', () => withServer(async (base, repo) => {
+  const res = await putSettings(base, { countries: ['DE', 'AE'], needsVisa: { DE: true, AE: false } });
+  assert.equal(res.status, 200);
+  const { countries } = await res.json();
+  const ae = countries.find((c: { code: string }) => c.code === 'AE');
+  assert.deepEqual([ae.selected, ae.needsVisa], [true, false]);
+  assert.equal(repo.getVisaNeeds().DE, true);
+  assert.equal(repo.getVisaNeeds().AE, false);
+}));
+
 test('PUT /api/settings rejects bad input', () => withServer(async (base, repo) => {
-  for (const body of [{ countries: 'DE' }, { countries: ['XX'] }, {}, null]) {
+  for (const body of [{ countries: 'DE' }, { countries: ['XX'] }, {}, null, { countries: ['DE'], needsVisa: { DE: 'yes' } }]) {
     const res = await putSettings(base, body);
     assert.equal(res.status, 400, JSON.stringify(body));
     assert.equal(typeof (await res.json()).error, 'string');
@@ -282,11 +292,11 @@ test('PUT /api/setup marks setup done and records the Gmail tick', () => withSer
 }));
 
 test('PUT /api/profile saves and validates', () => withServer(async (base, repo) => {
-  let res = await send(base, 'PUT', '/api/profile', { titles: ['AI Engineer'], needsSponsorship: true });
+  let res = await send(base, 'PUT', '/api/profile', { titles: ['AI Engineer'], livesIn: 'Egypt' });
   assert.equal(res.status, 200);
   const { profile } = await res.json();
   assert.deepEqual(profile.titles, ['AI Engineer']);
-  assert.equal(profile.needsSponsorship, true);
+  assert.equal(profile.livesIn, 'Egypt');
   assert.equal(profile.filledBy, 'user');
   res = await send(base, 'PUT', '/api/profile', { titles: [] });
   assert.equal(res.status, 400);
@@ -294,14 +304,15 @@ test('PUT /api/profile saves and validates', () => withServer(async (base, repo)
   assert.deepEqual(repo.getProfile().titles, ['AI Engineer']);
 }));
 
-test('DELETE /api/profile/fill keeps the sponsorship answer', () => withServer(async (base, repo) => {
-  repo.setProfile({ titles: ['AI Engineer'], skills: ['Python'], needsSponsorship: false }, 'claude');
+test('DELETE /api/profile/fill clears the profile but not the visa answers', () => withServer(async (base, repo) => {
+  repo.setTargetCountries(['DE'], { DE: false });
+  repo.setProfile({ titles: ['AI Engineer'], skills: ['Python'] }, 'claude');
   const res = await send(base, 'DELETE', '/api/profile/fill');
   assert.equal(res.status, 200);
   const { profile } = await res.json();
   assert.deepEqual(profile.titles, []);
   assert.deepEqual(profile.skills, []);
-  assert.equal(profile.needsSponsorship, false);
+  assert.equal(repo.getVisaNeeds().DE, false);
 }));
 
 test('PUT /api/cv stores a PDF', () => withServer(async (base, _repo, _cv, dataDir) => {

@@ -34,11 +34,11 @@ const call = async (client: Client, name: string, args: Record<string, unknown> 
   (await client.callTool({ name, arguments: args })) as ToolResult;
 const json = (r: ToolResult) => JSON.parse(r.content[0]!.text);
 
-test('lists the eleven tools', () => withClient(async (client) => {
+test('lists the twelve tools', () => withClient(async (client) => {
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map((t) => t.name).sort(), [
     'add_note', 'find_jobs_for_email', 'get_base_cv', 'get_job', 'get_search_settings', 'list_jobs', 'save_job',
-    'save_tailored_cv', 'set_base_cv', 'set_profile', 'update_status',
+    'save_tailored_cv', 'set_base_cv', 'set_profile', 'set_visa_needs', 'update_status',
   ]);
   for (const t of tools) assert.ok(t.description && t.description.length > 20, `${t.name} needs a description`);
 }));
@@ -117,12 +117,12 @@ test('get_search_settings returns the target countries with LinkedIn ids', () =>
   repo.setTargetCountries(['NL', 'IE', 'CA']);
   const first = json(await call(client, 'get_search_settings'));
   assert.deepEqual(first.countries, [
-    { code: 'NL', name: 'Netherlands', geoId: 102890719 },
-    { code: 'IE', name: 'Ireland', geoId: 104738515 },
-    { code: 'CA', name: 'Canada', geoId: 101174742 },
+    { code: 'NL', name: 'Netherlands', geoId: 102890719, needsVisa: true },
+    { code: 'IE', name: 'Ireland', geoId: 104738515, needsVisa: true },
+    { code: 'CA', name: 'Canada', geoId: 101174742, needsVisa: true },
   ]);
-  repo.setTargetCountries(['DE']);
-  assert.deepEqual(json(await call(client, 'get_search_settings')).countries, [{ code: 'DE', name: 'Germany', geoId: 101282230 }]);
+  repo.setTargetCountries(['DE'], { DE: false });
+  assert.deepEqual(json(await call(client, 'get_search_settings')).countries, [{ code: 'DE', name: 'Germany', geoId: 101282230, needsVisa: false }]);
   repo.setTargetCountries([]);
   const empty = json(await call(client, 'get_search_settings'));
   assert.deepEqual(empty.countries, []);
@@ -150,7 +150,7 @@ test('get_search_settings also lists every available country', () => withClient(
   repo.setTargetCountries([]);
   const body = json(await call(client, 'get_search_settings'));
   assert.equal(body.available.length, 26);
-  assert.deepEqual(body.available.find((c: { code: string }) => c.code === 'DE'), { code: 'DE', name: 'Germany', geoId: 101282230 });
+  assert.deepEqual(body.available.find((c: { code: string }) => c.code === 'DE'), { code: 'DE', name: 'Germany', geoId: 101282230, needsVisa: true });
 }));
 
 const writePdf = (dataDir: string) => {
@@ -214,14 +214,17 @@ test('set_profile fills the profile as Claude', () => withClient(async (client, 
   assert.equal(p.filledBy, 'claude');
 }));
 
-test('set_profile ignores sponsorship unless the user confirmed it', () => withClient(async (client, repo) => {
-  const r = json(await call(client, 'set_profile', { titles: ['X'], needsSponsorship: true }));
-  assert.deepEqual(r.ignored, ['needsSponsorship']);
-  assert.equal(repo.getProfile().needsSponsorship, null);
-  const ok = json(await call(client, 'set_profile', { needsSponsorship: true, confirmedByUser: true }));
-  assert.equal(ok.ignored, undefined);
-  assert.equal(repo.getProfile().needsSponsorship, true);
-  assert.deepEqual(repo.getProfile().titles, ['X']);
+test('set_visa_needs saves only answers the user gave', () => withClient(async (client, repo) => {
+  repo.setTargetCountries(['NL', 'AE']);
+  const guessed = await call(client, 'set_visa_needs', { needsVisa: { AE: false } });
+  assert.equal(guessed.isError, true);
+  assert.equal(repo.getVisaNeeds().AE, true);
+  const r = json(await call(client, 'set_visa_needs', { needsVisa: { AE: false }, confirmedByUser: true }));
+  assert.deepEqual(r.countries.map((c: { code: string; needsVisa: boolean }) => [c.code, c.needsVisa]), [['NL', true], ['AE', false]]);
+  assert.equal(repo.getVisaNeeds().AE, false);
+  assert.deepEqual(repo.getTargetCountries(), ['NL', 'AE']);
+  const bad = await call(client, 'set_visa_needs', { needsVisa: { XX: true }, confirmedByUser: true });
+  assert.equal(bad.isError, true);
 }));
 
 test('set_profile rejects bad input', () => withClient(async (client, repo) => {
@@ -234,14 +237,13 @@ test('get_search_settings returns the profile and what is missing', () => withCl
   const fresh = json(await call(client, 'get_search_settings'));
   assert.deepEqual(fresh.countries, []);
   assert.deepEqual(fresh.profile.titles, []);
-  assert.equal(fresh.notes.length, 3);
+  assert.equal(fresh.notes.length, 2);
   assert.ok(fresh.notes.some((n: string) => /set_profile/.test(n) && /CV/.test(n)));
-  assert.ok(fresh.notes.some((n: string) => /sponsorship/.test(n) && /confirmedByUser/.test(n)));
   repo.setTargetCountries(['NL']);
-  repo.setProfile({ ...FULL, needsSponsorship: true }, 'user');
+  repo.setProfile(FULL, 'user');
   const done = json(await call(client, 'get_search_settings'));
   assert.equal(done.notes, undefined);
-  assert.equal(done.profile.needsSponsorship, true);
+  assert.ok(!('needsSponsorship' in done.profile));
 }));
 
 test('find_jobs_for_email marks Gmail as used', () => withClient(async (client, repo) => {

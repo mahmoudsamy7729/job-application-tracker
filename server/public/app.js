@@ -2,7 +2,7 @@
 // through text nodes and attribute setters (see `h`), never as HTML.
 import {
   STATUS_ORDER, PICKABLE, statusLabel, countByStatus, filterJobs, sortJobs, relativeTime, formatDate,
-  lastUpdate, timeline, connectionStatus, cleanList, profileComplete, profilePatch,
+  lastUpdate, timeline, connectionStatus, cleanList, profilePatch,
 } from './view.js';
 
 /** @typedef {import('./view.js').Job} Job */
@@ -338,13 +338,13 @@ function timelineCard(job) {
 
 // ---------- Search settings ----------
 
-/** @typedef {{ code: string, name: string, geoId: number, selected: boolean }} Country */
+/** @typedef {{ code: string, name: string, geoId: number, selected: boolean, needsVisa: boolean }} Country */
 
 // ---------- Setup pieces (shared by the wizard and Settings) ----------
 
 /**
  * @typedef {{ titles: string[], yearsExperience: number | null, languages: string[], skills: string[],
- *   needsSponsorship: boolean | null, livesIn: string, filledBy: 'claude'|'user'|null, filledAt: string | null }} Profile
+ *   livesIn: string, filledBy: 'claude'|'user'|null, filledAt: string | null }} Profile
  * @typedef {{ setupDone: boolean, cv: { pdf: boolean, pdfAt: string | null, text: boolean, textAt: string | null },
  *   profile: Profile, countries: string[], seen: import('./view.js').Seen }} Setup
  */
@@ -433,45 +433,32 @@ function chipsField(label, items, max, placeholder, onChange) {
   };
 }
 
-/** The visa answer picked in the wizard but not saved yet, kept when Claude's profile re-renders the form. */
-/** @type {boolean | null} */
-let pendingSponsorship = null;
-
 /**
- * The editable profile. `onTouch` fires when a text field changes (not the visa answer).
+ * The editable profile. `onTouch` fires when a field changes.
  * @param {Profile} p @param {() => void} [onTouch]
  */
 function profileFields(p, onTouch = () => {}) {
-  const sponsorshipNow = p.needsSponsorship ?? pendingSponsorship;
   const titles = chipsField('Job titles to search for', p.titles, 8, 'e.g. AI Engineer', onTouch);
   const languages = chipsField('Languages you speak', p.languages, 10, 'e.g. English', onTouch);
   const skills = chipsField('Main skills', p.skills, 20, 'e.g. Python', onTouch);
   const years = /** @type {HTMLInputElement} */ (h('input', { id: 'f-years', type: 'number', min: 0, max: 50, step: 1,
     value: p.yearsExperience ?? '', oninput: onTouch }));
   const livesIn = /** @type {HTMLInputElement} */ (h('input', { id: 'f-lives', type: 'text', maxlength: 60, value: p.livesIn, oninput: onTouch }));
-  const radio = (/** @type {string} */ v, /** @type {string} */ text) => h('label', { class: 'radio' },
-    h('input', { type: 'radio', name: 'sponsorship', value: v, checked: sponsorshipNow !== null && sponsorshipNow === (v === 'yes'),
-      onchange: () => { pendingSponsorship = v === 'yes'; } }), text);
-  const sponsorship = h('fieldset', { class: 'field' },
-    h('legend', null, 'Do you need visa sponsorship to work in your target countries?'),
-    h('div', { class: 'radio-row' }, radio('yes', 'Yes'), radio('no', 'No')),
-    h('span', { class: 'muted small' }, 'Jobs that say they don’t sponsor are skipped only if you answer Yes.'));
   const el = h('div', { class: 'profile-fields' },
     titles.el,
     h('div', { class: 'field-row' },
       h('div', { class: 'field' }, h('label', { for: 'f-years' }, 'Years of experience'), years),
       h('div', { class: 'field' }, h('label', { for: 'f-lives' }, 'Where do you live now?'), livesIn)),
-    languages.el, skills.el, sponsorship);
+    languages.el, skills.el);
   return {
     el,
     /** @returns {Omit<Profile, 'filledBy'|'filledAt'> | string} what the form shows now, or what is wrong */
     value() {
-      const checked = /** @type {HTMLInputElement | null} */ (el.querySelector('input[name="sponsorship"]:checked'));
       const y = years.value.trim();
       if (y && !/^\d+$/.test(y)) return 'Years of experience must be a whole number.';
       return {
         titles: titles.get(), languages: languages.get(), skills: skills.get(), livesIn: livesIn.value.trim(),
-        yearsExperience: y ? Number(y) : null, needsSponsorship: checked ? checked.value === 'yes' : null,
+        yearsExperience: y ? Number(y) : null,
       };
     },
   };
@@ -496,7 +483,6 @@ async function saveProfile(fields, loaded) {
   if (!Object.keys(patch).length) return true;
   try {
     await api('/api/profile', { method: 'PUT', body: JSON.stringify(patch) });
-    if ('needsSponsorship' in patch) pendingSponsorship = null;
     return true;
   } catch (e) {
     toast(`Could not save: ${/** @type {Error} */ (e).message}`);
@@ -511,22 +497,36 @@ function profileSource(p) {
   return '';
 }
 
+const VISA_HELP = 'Tick “I need a visa” where an employer would have to sponsor your visa. Jobs that say they don’t sponsor are '
+  + 'skipped only in those countries.';
+
 /**
- * The country checkboxes. @param {{ code: string, name: string, selected: boolean }[]} countries @param {() => void} [onChange]
+ * The country checkboxes, each with its own visa answer once it is picked.
+ * @param {Country[]} countries @param {() => void} [onChange]
  */
 function countryPicker(countries, onChange = () => {}) {
-  const boxes = countries.map((c) =>
-    /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', name: 'country', value: c.code, checked: c.selected, onchange: onChange })));
+  const rows = countries.map((c) => {
+    const box = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', name: 'country', value: c.code, checked: c.selected, onchange: onChange }));
+    const visa = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', name: `visa-${c.code}`, checked: c.needsVisa,
+      'aria-label': `I need a visa to work in ${c.name}` }));
+    const el = h('div', { class: 'country' },
+      h('label', { class: 'country-pick' }, box, c.name),
+      h('label', { class: 'country-visa' }, visa, 'I need a visa'));
+    return { code: c.code, box, visa, el };
+  });
+  const picked = () => rows.filter((r) => r.box.checked);
   return {
-    el: h('div', { class: 'country-grid' }, ...countries.map((c, i) => h('label', { class: 'country' }, boxes[i], c.name))),
-    get: () => boxes.filter((b) => b.checked).map((b) => b.value),
+    el: h('div', { class: 'country-grid' }, ...rows.map((r) => r.el)),
+    get: () => picked().map((r) => r.code),
+    /** @returns {Record<string, boolean>} the visa answer of each picked country */
+    visa: () => Object.fromEntries(picked().map((r) => [r.code, r.visa.checked])),
   };
 }
 
-/** @param {string[]} countries */
-async function saveCountries(countries) {
+/** @param {ReturnType<typeof countryPicker>} picker */
+async function saveCountries(picker) {
   try {
-    await api('/api/settings', { method: 'PUT', body: JSON.stringify({ countries }) });
+    await api('/api/settings', { method: 'PUT', body: JSON.stringify({ countries: picker.get(), needsVisa: picker.visa() }) });
     return true;
   } catch (e) {
     toast(`Could not save: ${/** @type {Error} */ (e).message}`);
@@ -644,22 +644,22 @@ async function renderSetup(step) {
       setTimeout(poll, 4000);
     }
   } else if (step === 3) {
-    /** @type {{ countries: { code: string, name: string, selected: boolean }[] }} */
+    /** @type {{ countries: Country[] }} */
     const settings = await api('/api/settings').catch(() => ({ countries: [] }));
     if (!onSetupStep(3) || token !== setupRender) return;
     const picker = countryPicker(settings.countries);
     body = [
       h('h2', null, 'Where do you want to work?'),
       h('p', { class: 'muted' }, 'The job search looks for jobs on LinkedIn in these countries.'),
+      h('p', { class: 'muted small' }, VISA_HELP),
       picker.el,
     ];
     beforeNext = async () => {
-      const picked = picker.get();
-      if (!picked.length) {
+      if (!picker.get().length) {
         toast('Pick at least one country.');
         return false;
       }
-      return saveCountries(picked);
+      return saveCountries(picker);
     };
   } else {
     body = [
@@ -695,7 +695,7 @@ async function renderSetup(step) {
 async function renderSettings() {
   /** @type {Setup} */
   let s;
-  /** @type {{ countries: { code: string, name: string, selected: boolean }[] }} */
+  /** @type {{ countries: Country[] }} */
   let settings;
   /** @type {{ markdown: string | null }} */
   let cvText;
@@ -744,7 +744,7 @@ async function renderSettings() {
     saveP.disabled = false;
   } }, 'Save profile'));
   const refill = h('button', { class: 'link-btn', type: 'button', onclick: async () => {
-    if (!confirm('Clear the titles, years, languages, skills and country so Claude fills them from your CV again? Your visa answer stays.')) return;
+    if (!confirm('Clear the titles, years, languages, skills and country so Claude fills them from your CV again? Your countries and visa answers stay.')) return;
     try {
       await api('/api/profile/fill', { method: 'DELETE' });
       toast('Cleared. Ask Claude to “set up my job search”.');
@@ -768,11 +768,11 @@ async function renderSettings() {
   updateCount();
   const saveC = /** @type {HTMLButtonElement} */ (h('button', { class: 'btn primary', type: 'button', onclick: async () => {
     saveC.disabled = true;
-    if (await saveCountries(picker.get())) toast('Countries saved');
+    if (await saveCountries(picker)) toast('Countries saved');
     saveC.disabled = false;
   } }, 'Save'));
   const countrySection = section('Target countries', 'The job search looks for jobs on LinkedIn in these countries.',
-    picker.el, h('div', { class: 'form-foot' }, count, saveC));
+    h('p', { class: 'muted small' }, VISA_HELP), picker.el, h('div', { class: 'form-foot' }, count, saveC));
 
   app.replaceChildren(backLink(),
     h('div', { class: 'title-block' },
@@ -788,7 +788,6 @@ function setupNotice(s) {
   const missing = [];
   if (!s.cv.pdf && !s.cv.text) missing.push('upload your CV');
   if (!s.profile.titles.length) missing.push('let Claude fill your profile');
-  else if (!profileComplete(s.profile)) missing.push('answer the visa question');
   if (!s.countries.length) missing.push('pick target countries');
   if (!missing.length) return null;
   return h('div', { class: 'callout notice' }, h('strong', null, 'Finish setting up the job search: '),
