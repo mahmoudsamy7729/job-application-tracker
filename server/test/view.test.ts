@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   STATUS_ORDER, statusLabel, countByStatus, filterJobs, sortJobs, relativeTime, formatDate, eventSummary, lastUpdate, timeline,
-  connectionStatus, cleanList, profilePatch, searchCountries,
+  connectionStatus, cleanList, profilePatch, searchCountries, matchBand, decisionLabel,
 } from '../public/view.js';
 
 type J = Parameters<typeof countByStatus>[0][number];
@@ -12,7 +12,7 @@ function job(over: Partial<J> = {}): J {
   return {
     id: n, title: `Engineer ${n}`, company: 'Acme', url: `https://x.test/${n}`, description: '', source: null, location: null,
     status: 'applied', displayStatus: 'applied', createdAt: '2026-12-01T12:00:00.000Z', appliedAt: '2026-12-01T12:00:00.000Z',
-    updatedAt: '2026-12-01T12:00:00.000Z', lastActivityAt: '2026-12-01T12:00:00.000Z', lastEvent: null, hasCv: false, ...over,
+    updatedAt: '2026-12-01T12:00:00.000Z', lastActivityAt: '2026-12-01T12:00:00.000Z', lastEvent: null, hasCv: false, rating: null, ...over,
   };
 }
 
@@ -142,4 +142,33 @@ test('searchCountries matches names, codes and common short names, best first', 
   assert.deepEqual(codes('holland'), ['NL']);
   assert.deepEqual(codes('de'), ['DE', 'SE']); // the code first, then names containing it ("Sweden")
   assert.deepEqual(codes('xyz'), []);
+});
+
+const rated = (score: number, createdAt = '2026-12-01T00:00:00Z') => job({
+  createdAt,
+  rating: { score, decision: 'apply', summary: 's', strengths: [], gaps: [], cvTips: '', ratedAt: '2026-12-14T00:00:00Z' },
+});
+
+test('match bands: 75+ good, 50–74 fair, under 50 poor', () => {
+  assert.equal(matchBand(100), 'good');
+  assert.equal(matchBand(75), 'good');
+  assert.equal(matchBand(74), 'fair');
+  assert.equal(matchBand(50), 'fair');
+  assert.equal(matchBand(49), 'poor');
+  assert.equal(matchBand(0), 'poor');
+});
+
+test('decision labels', () => {
+  assert.equal(decisionLabel('apply'), 'Apply');
+  assert.equal(decisionLabel('tailor'), 'Tailor CV, then apply');
+  assert.equal(decisionLabel('skip'), 'Skip');
+});
+
+test('best-match sort puts the highest score first and unrated jobs last', () => {
+  const unratedNew = job({ createdAt: '2026-12-10T00:00:00Z' });
+  const low = rated(40);
+  const highOld = rated(90, '2026-11-01T00:00:00Z');
+  const highNew = rated(90, '2026-12-05T00:00:00Z');
+  const unratedOld = job({ createdAt: '2026-11-01T00:00:00Z' });
+  assert.deepEqual(sortJobs([unratedNew, low, highOld, unratedOld, highNew], 'match'), [highNew, highOld, low, unratedNew, unratedOld]);
 });
