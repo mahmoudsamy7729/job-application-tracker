@@ -27,7 +27,7 @@ good ones in MY-Tracker as **saved**, and report what you kept and what you skip
 | Countries | `get_search_settings` `countries` (chosen in the dashboard: http://127.0.0.1:4177/#/settings) |
 | Job titles (keywords) | `get_search_settings` `profile.titles` |
 | Posted within | LinkedIn: past week (`f_TPR=r604800`); "today" = `r86400`, "this month" = `r2592000`. Google Careers shows no dates: read its newest first |
-| Jobs to save | about 5 per country from LinkedIn, plus whatever fits on Google Careers (it has far fewer jobs per country) |
+| Jobs to save | about 10 per country from LinkedIn, plus whatever fits on Google Careers (it has far fewer jobs per country) |
 
 If the user names countries in the request ("Germany only this time"), use those for this run and do not
 change the saved settings. Their geoIds are in `get_search_settings`' `available` list; a country not in that
@@ -65,7 +65,7 @@ the user asks for a search, step 1 below fills only what the search needs.
    and run the **cards** snippet: it returns the 25 cards on that page (id, title, company, location, posted,
    notes such as Easy Apply or Viewed; `posted` is blank on cards the user already viewed, and the job header
    has it). LinkedIn mixes in relevance, so the list is only roughly newest-first.
-   Read page 2 (same URL plus `&start=25`) only if page 1 gave fewer than 3 possible fits.
+   Always read page 2 too (same URL plus `&start=25`), unless page 1 had fewer than 25 cards.
 4. **Shortlist from the cards** before opening anything: drop titles far from `profile.titles` (another field
    or another main language than `profile.skills` has), titles above the user's level (Staff/Principal/
    Director/Head when `yearsExperience` is under 8; Lead when under 5; if `yearsExperience` is null, judge
@@ -315,7 +315,7 @@ browser's page-text tool instead, and tell the user the snippets need updating.
 
 - One LinkedIn tab. Wait about 5–10 seconds between snippet calls and between page loads; the job snippet
   already pauses 4–7 seconds between jobs.
-- At most 2 results pages per country × keyword, about 15 jobs opened per country, and about 40 jobs opened
+- At most 2 results pages per country × keyword, about 25 jobs opened per country, and about 80 jobs opened
   per run. These limits keep the run close to how a person browses; don't raise them on your own.
 - Stop at once on `blocked`, a login wall, checkpoint, captcha, or an "unusual activity" message and tell the
   user; do not retry.
