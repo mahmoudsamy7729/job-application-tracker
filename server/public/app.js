@@ -7,11 +7,13 @@ import {
 
 /** @typedef {import('./view.js').Job} Job */
 /** @typedef {import('./view.js').JobEvent} JobEvent */
+/** @typedef {{ file: string, at: string, url: string }} CvFile */
 
 const app = /** @type {HTMLElement} */ (document.getElementById('app'));
 const toastEl = /** @type {HTMLElement} */ (document.getElementById('toast'));
 const serverEl = /** @type {HTMLElement} */ (document.getElementById('server-status'));
 const settingsLink = /** @type {HTMLElement} */ (document.getElementById('settings-link'));
+const cvLink = /** @type {HTMLElement} */ (document.getElementById('cv-link'));
 
 /** Cards on the overview, in the Figma order (withdrawn stays in the filter menu only). */
 const CARD_STATUSES = ['all', 'saved', 'applied', 'assessment', 'interview', 'offer', 'rejected', 'ghosted'];
@@ -186,8 +188,7 @@ function jobRow(j) {
       h('div', { class: 'ellipsis', title: upd.text }, upd.text),
       h('div', { class: 'muted small' }, relativeTime(upd.at))),
     h('div', { class: 'cell c-cv' }, j.hasCv
-      ? h('a', { class: 'cv-link', href: `/api/jobs/${j.id}/cv`, target: '_blank', rel: 'noopener',
-        onclick: (/** @type {Event} */ e) => e.stopPropagation() }, 'PDF ↗')
+      ? h('a', { class: 'cv-link', href: `#/job/${j.id}`, title: 'Open it from the job’s page' }, 'Ready')
       : h('span', { class: 'muted' }, '—')));
 }
 
@@ -195,7 +196,7 @@ function jobRow(j) {
 
 /** @param {number} id */
 async function renderDetail(id) {
-  /** @type {Job & { events: JobEvent[] }} */
+  /** @type {Job & { events: JobEvent[], cvs: CvFile[] }} */
   let job;
   try {
     job = await api(`/api/jobs/${id}`);
@@ -309,16 +310,18 @@ function detailsCard(job, posting) {
       : '—')));
 }
 
-/** @param {Job & { events: JobEvent[] }} job */
+/** @param {Job & { cvs: CvFile[] }} job */
 function cvCard(job) {
-  const cvEvent = [...job.events].reverse().find((e) => e.type === 'cv');
-  const body = job.hasCv
-    ? h('div', { class: 'file' },
-      h('span', { class: 'pill s-rejected', 'aria-hidden': 'true' }, 'PDF'),
-      h('div', { class: 'file-meta' },
-        h('div', { class: 'ellipsis', title: cvEvent?.text ?? '' }, cvEvent?.text ?? 'Tailored CV'),
-        h('div', { class: 'muted small' }, cvEvent ? `Made by Claude · ${formatDate(cvEvent.at)}` : 'Made by Claude')),
-      h('a', { class: 'btn', href: `/api/jobs/${job.id}/cv`, target: '_blank', rel: 'noopener' }, 'Open', icon('external')))
+  const [latest, ...older] = job.cvs;
+  const view = (/** @type {CvFile} */ cv) => openCvViewer({ title: `CV for ${job.title}`, sub: `${job.company} · made ${formatDate(cv.at)}`, url: cv.url, download: cv.file });
+  const body = latest
+    ? h('div', null,
+      cvFile('Latest version', `Made by Claude · ${formatDate(latest.at)} · ${relativeTime(latest.at)}`, () => view(latest), latest.file),
+      older.length > 0 && h('details', { class: 'cv-versions' },
+        h('summary', null, `${older.length} older ${older.length === 1 ? 'version' : 'versions'}`),
+        h('ul', null, ...older.map((cv) => h('li', null,
+          h('span', null, formatDate(cv.at), h('span', { class: 'muted small' }, ` · ${relativeTime(cv.at)}`)),
+          h('button', { class: 'link-btn', type: 'button', onclick: () => view(cv) }, 'View'))))))
     : h('p', { class: 'muted' }, 'No tailored CV yet.');
   return h('section', { class: 'card' }, h('div', { class: 'card-body' },
     h('h2', null, 'Tailored CV'), body,
@@ -825,7 +828,7 @@ async function renderSettings() {
   } }, 'Save text'));
   const cvSection = section('Your CV', cvStatus(s.cv),
     h('div', { class: 'actions' }, cvUploadButton(s.cv.pdf ? 'Replace PDF' : 'Upload PDF', reload),
-      s.cv.pdf ? h('a', { class: 'btn', href: '/api/cv', target: '_blank', rel: 'noopener' }, icon('pdf'), 'View PDF') : null),
+      s.cv.pdf ? h('button', { class: 'btn', type: 'button', onclick: () => openCvViewer(BASE_CV) }, icon('pdf'), 'View PDF') : null),
     h('details', null, h('summary', null, 'CV text Claude works from'),
       h('p', { class: 'muted small' }, cvText.markdown === null
         ? 'Claude writes this from your PDF the first time it needs it.'
@@ -895,6 +898,73 @@ function toneClass(tone) {
   return STATUS_ORDER.includes(/** @type {any} */ (tone)) ? `s-${tone}` : `t-${tone}`;
 }
 
+// ---------- CVs ----------
+
+const BASE_CV = { title: 'Your CV', sub: 'The PDF you uploaded', url: '/api/cv', download: 'cv.pdf' };
+
+/**
+ * Show a PDF over the page, with links to open it in a tab or download it. Esc, × or a click outside closes it.
+ * @param {{ title: string, sub?: string, url: string, download?: string }} cv
+ */
+function openCvViewer(cv) {
+  document.querySelector('dialog.viewer')?.close();
+  const close = h('button', { class: 'btn viewer-close', type: 'button', 'aria-label': 'Close' }, '×');
+  const dlg = /** @type {HTMLDialogElement} */ (h('dialog', { class: 'viewer', 'aria-label': cv.title },
+    h('div', { class: 'viewer-head' },
+      h('div', { class: 'viewer-title' }, h('strong', { class: 'ellipsis' }, cv.title), cv.sub ? h('span', { class: 'muted small ellipsis' }, cv.sub) : null),
+      h('div', { class: 'actions' },
+        h('a', { class: 'btn', href: cv.url, target: '_blank', rel: 'noopener' }, 'Open in new tab', icon('external')),
+        h('a', { class: 'btn', href: cv.url, download: cv.download ?? 'cv.pdf' }, 'Download'),
+        close)),
+    h('iframe', { class: 'viewer-frame', src: cv.url, title: cv.title })));
+  close.addEventListener('click', () => dlg.close());
+  dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+}
+
+/** A PDF row with a View button. @param {string} name @param {string} meta @param {() => void} view @param {string} [hint] */
+function cvFile(name, meta, view, hint) {
+  return h('div', { class: 'file' },
+    h('span', { class: 'pill s-rejected', 'aria-hidden': 'true' }, 'PDF'),
+    h('div', { class: 'file-meta' },
+      h('div', { class: 'ellipsis', title: hint ?? name }, name),
+      h('div', { class: 'muted small' }, meta)),
+    h('button', { class: 'btn', type: 'button', onclick: view }, icon('pdf'), 'View'));
+}
+
+/** Your main CV, shown on its own page. Tailored CVs never replace it; each one opens from its job's page. */
+async function renderMyCv() {
+  /** @type {Setup} */
+  let s;
+  try {
+    s = await loadSetup();
+  } catch {
+    if (!onMyCv()) return;
+    app.replaceChildren(backLink(), h('div', { class: 'card empty' }, 'Could not load your CV. Is the server running?'));
+    return;
+  }
+  if (!onMyCv()) return;
+  document.title = 'My CV — MY-Tracker';
+  const reload = () => { if (onMyCv()) renderMyCv(); };
+
+  const head = h('div', { class: 'title-block' },
+    h('div', null, h('h1', null, 'My CV'),
+      h('p', { class: 'subtitle' }, s.cv.pdf && s.cv.pdfAt ? `Uploaded ${relativeTime(s.cv.pdfAt)}` : 'The CV Claude starts from for every job')),
+    h('div', { class: 'actions' },
+      s.cv.pdf ? h('a', { class: 'btn', href: BASE_CV.url, target: '_blank', rel: 'noopener' }, 'Open in new tab', icon('external')) : null,
+      s.cv.pdf ? h('a', { class: 'btn', href: BASE_CV.url, download: BASE_CV.download }, 'Download') : null,
+      cvUploadButton(s.cv.pdf ? 'Replace PDF' : 'Upload PDF', reload)));
+  const body = s.cv.pdf
+    ? h('section', { class: 'card cv-page' }, h('iframe', { class: 'cv-page-frame', src: BASE_CV.url, title: 'My CV' }))
+    : h('div', { class: 'card empty' }, s.cv.text
+      ? 'Your CV is saved as text only. Upload the PDF to see it here.'
+      : 'No CV yet. Upload your CV as a PDF to see it here.');
+  app.replaceChildren(backLink(), head, body,
+    h('p', { class: 'muted small' }, 'CVs Claude tailors for a job are kept apart and never change this one. Open them from the job’s page.'));
+}
+
 // ---------- Router ----------
 
 /** @param {number} id */
@@ -911,18 +981,27 @@ function setupStep() {
   return m ? Number(m[1] ?? 1) : 0;
 }
 
+function onMyCv() {
+  return location.hash === '#/cv';
+}
+
 function onOverview() {
-  return !/^#\/job\/\d+$/.test(location.hash) && !onSettings() && !setupStep();
+  return !/^#\/job\/\d+$/.test(location.hash) && !onSettings() && !onMyCv() && !setupStep();
 }
 
 async function route() {
   const m = /^#\/job\/(\d+)$/.exec(location.hash);
-  if (onSettings()) settingsLink.setAttribute('aria-current', 'page');
-  else settingsLink.removeAttribute('aria-current');
+  document.querySelector('dialog.viewer')?.close();
+  for (const [link, here] of /** @type {const} */ ([[settingsLink, onSettings()], [cvLink, onMyCv()]])) {
+    if (here) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
   if (m) {
     await renderDetail(Number(m[1]));
   } else if (onSettings()) {
     await renderSettings();
+  } else if (onMyCv()) {
+    await renderMyCv();
   } else if (setupStep()) {
     await renderSetup(setupStep());
   } else {

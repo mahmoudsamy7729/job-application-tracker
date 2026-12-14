@@ -162,7 +162,7 @@ export function createMcpServer({ repo, cvDir, dataDir }: AppDeps): McpServer {
   }, guard((args) => ({ profile: repo.setProfile(args, 'claude') })));
 
   server.registerTool('save_tailored_cv', {
-    description: 'Save a CV tailored to this job: the full CV in markdown, based on get_base_cv. Keep every fact true; reorder, reword and emphasise to match the job description. Produces a PDF; returns its path to give the user.',
+    description: 'Save a CV tailored to this job: the full CV in markdown, based on get_base_cv. Keep every fact true; reorder, reword and emphasise to match the job description. Produces a PDF; returns its path to give the user. Each call keeps a new version (older ones stay) and never changes the base CV; the user opens them from the job page in the dashboard (http://127.0.0.1:4177/#/job/<id>).',
     inputSchema: { id, markdown: z.string().min(1) },
   }, guard(({ id, markdown }) => saveTailoredCv(repo, cvDir, id, markdown)));
 

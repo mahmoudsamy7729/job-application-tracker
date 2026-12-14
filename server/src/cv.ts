@@ -1,19 +1,62 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { Marked } from 'marked';
 import type { Job, JobsRepo } from './jobs.ts';
 import { NotFoundError } from './jobs.ts';
 import { htmlToPdf } from './pdf.ts';
 
-const MAX_BASE = 77; // + ".md" = 80
+const MAX_BASE = 61; // + "-yyyymmdd-hhmmss" (16) + ".md" = 80
 
 function slug(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9؀-ۿ]+/g, '-').replace(/^-+|-+$/g, '');
 }
 
-export function tailoredCvPath(cvDir: string, job: Pick<Job, 'id' | 'company' | 'title'>): string {
+/** `yyyymmdd-hhmmss` in UTC. */
+const stamp = (at: Date) => at.toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+
+/**
+ * Where a tailored CV made at `at` goes: `<id>-<company>-<title>-<yyyymmdd-hhmmss>.md` (the PDF sits next to it),
+ * so a new CV for the same job never replaces an older one.
+ */
+export function tailoredCvPath(cvDir: string, job: Pick<Job, 'id' | 'company' | 'title'>, at: Date = new Date()): string {
   const base = [String(job.id), slug(job.company), slug(job.title)].filter(Boolean).join('-');
-  return join(cvDir, `${base.slice(0, MAX_BASE).replace(/-+$/, '')}.md`);
+  return join(cvDir, `${base.slice(0, MAX_BASE).replace(/-+$/, '')}-${stamp(at)}.md`);
+}
+
+export type TailoredCv = { jobId: number; file: string; at: string };
+
+/** Tailored CV PDFs are named `<job id>-….pdf`; the job id is the only part that stays true (titles change). */
+const CV_PDF = /^([1-9]\d*)(?:-[^/\\]*)?\.pdf$/;
+const STAMP = /-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})(?:-\d+)?\.pdf$/;
+
+/**
+ * Every tailored CV PDF in `cvDir`, newest first. When it was made comes from the time in its name, or from the
+ * file's time for CVs saved before names had one.
+ */
+export function listTailoredCvs(cvDir: string): TailoredCv[] {
+  let names: string[];
+  try {
+    names = readdirSync(cvDir);
+  } catch {
+    return [];
+  }
+  const out: TailoredCv[] = [];
+  for (const file of names) {
+    const m = CV_PDF.exec(file);
+    if (!m) continue;
+    const s = STAMP.exec(file);
+    let at: string;
+    if (s) at = new Date(Date.UTC(+s[1], +s[2] - 1, +s[3], +s[4], +s[5], +s[6])).toISOString();
+    else {
+      try {
+        at = statSync(join(cvDir, file)).mtime.toISOString();
+      } catch {
+        continue;
+      }
+    }
+    out.push({ jobId: Number(m[1]), file, at });
+  }
+  return out.sort((a, b) => b.at.localeCompare(a.at) || b.file.localeCompare(a.file));
 }
 
 // Raw HTML in the markdown is dropped: the CV is text only.
@@ -49,12 +92,15 @@ ${body}
 }
 
 export async function saveTailoredCv(
-  repo: JobsRepo, cvDir: string, jobId: number, markdown: string,
+  repo: JobsRepo, cvDir: string, jobId: number, markdown: string, at: Date = new Date(),
 ): Promise<{ mdPath: string; pdfPath: string }> {
   const job = repo.get(jobId);
   if (!job) throw new NotFoundError(`job ${jobId} not found`);
   mkdirSync(cvDir, { recursive: true });
-  const mdPath = tailoredCvPath(cvDir, job);
+  // Two CVs in the same second get -2, -3… so neither replaces the other.
+  const first = tailoredCvPath(cvDir, job, at);
+  let mdPath = first;
+  for (let n = 2; existsSync(mdPath) || existsSync(mdPath.replace(/\.md$/, '.pdf')); n++) mdPath = first.replace(/\.md$/, `-${n}.md`);
   const pdfPath = mdPath.replace(/\.md$/, '.pdf');
   writeFileSync(mdPath, markdown, 'utf8');
   await htmlToPdf(renderCvHtml(markdown), pdfPath);

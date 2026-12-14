@@ -225,3 +225,18 @@ textarea { width: 100%; min-height: 76px; resize: vertical; background: var(--bg
 .conn-steps { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .cv-text { min-height: 240px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; margin: 8px 0; }
 details summary { cursor: pointer; font-weight: 500; color: var(--brand); }
+
+/* CVs */
+.viewer { width: min(960px, 94vw); height: 92vh; padding: 0; border: 1px solid var(--border); border-radius: var(--radius); display: flex; flex-direction: column; background: var(--bg-surface); color: var(--text); }
+.viewer:not([open]) { display: none; }
+.viewer::backdrop { background: rgba(16, 24, 40, 0.55); }
+.viewer-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+.viewer-title { display: flex; flex-direction: column; min-width: 0; }
+.viewer-close { font-size: 18px; line-height: 1; padding-inline: 12px; }
+.viewer-frame { flex: 1; width: 100%; border: 0; background: var(--bg-subtle); }
+.cv-page { padding: 0; overflow: hidden; }
+.cv-page-frame { display: block; width: 100%; height: 80vh; border: 0; background: var(--bg-subtle); }
+.cv-versions { margin-top: 10px; }
+.cv-versions summary { cursor: pointer; color: var(--brand); font-weight: 500; }
+.cv-versions ul { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.cv-versions li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; }

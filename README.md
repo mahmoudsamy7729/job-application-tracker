@@ -39,12 +39,13 @@ Everything stays on your computer: `data/tracker.db` (jobs), `cvs/` (tailored CV
   *Apply later* → **Save**. If the server is off, the job waits in the extension (a number on the icon)
   and is sent automatically later.
 - **Tailor a CV first:** save with *Apply later*, then ask Claude
-  *"Tailor my CV for the Acme job"*. It gives you a PDF in `cvs/`. Apply with it, then save the page
+  *"Tailor my CV for the Acme job"*. It gives you a PDF in `cvs/` (asking again makes a new version; the
+  old ones stay). Apply with it, then save the page
   again with *Applied already* (or tell Claude *"I applied to the Acme job"*).
 - **Catch up on replies:** *"Check my emails from the last week and update my jobs."*
 - **Dashboard:** open <http://127.0.0.1:4177/> — counts per status, every job with search and filters,
-  and a page per job where you can change the status, add notes, open the tailored CV and see the timeline.
-  It only works on this computer.
+  a page per job where you can change the status, add notes, view that job's tailored CVs and see the timeline,
+  and a **My CV** page that shows your own CV (a tailored CV never replaces it). It only works on this computer.
 - **Let Claude find jobs:** once setup is done (CV, profile and target countries in **Settings** →
   <http://127.0.0.1:4177/#/settings>), say *"find me jobs"* in a Claude Code session in this folder
   or run `/job-search`. Claude searches LinkedIn in your browser (Claude in Chrome, signed in to

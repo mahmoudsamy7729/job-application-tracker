@@ -1,11 +1,12 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { existsSync, mkdirSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { type JobsRepo, NotFoundError, ValidationError } from './jobs.ts';
 import { isStatus } from './status.ts';
 import { createMcpServer } from './mcp.ts';
 import { COUNTRIES } from './countries.ts';
+import { listTailoredCvs } from './cv.ts';
 
 export type AppDeps = { repo: JobsRepo; cvDir: string; dataDir: string };
 
@@ -53,33 +54,24 @@ function notFound(res: Response) {
 }
 
 export function createApp(deps: AppDeps): express.Express {
-  /**
-   * Tailored PDFs by job id. Files are named `<id>-<company>-<title>.pdf` (cv.ts), but title and company can
-   * change on a later save, so match on the id only and keep the newest file.
-   */
-  function cvFiles(): Map<number, string> {
-    const byId = new Map<number, { name: string; mtime: number }>();
-    let names: string[];
-    try {
-      names = readdirSync(deps.cvDir);
-    } catch {
-      return new Map();
-    }
-    for (const name of names) {
-      const m = /^([1-9]\d*)(?:-[^/\\]*)?\.pdf$/.exec(name);
-      if (!m) continue;
-      const id = Number(m[1]);
-      let mtime: number;
-      try {
-        mtime = statSync(resolve(deps.cvDir, name)).mtimeMs;
-      } catch {
-        continue;
-      }
-      const prev = byId.get(id);
-      if (!prev || mtime > prev.mtime) byId.set(id, { name, mtime });
-    }
-    return new Map([...byId].map(([id, f]) => [id, f.name]));
+  /** The dashboard link of a tailored CV file. */
+  const cvUrl = (file: string) => `/api/cvs/${encodeURIComponent(file)}`;
+  /** The newest tailored PDF of each job, by job id (the list is newest first). */
+  function newestCvs(): Map<number, string> {
+    const byId = new Map<number, string>();
+    for (const c of listTailoredCvs(deps.cvDir)) if (!byId.has(c.jobId)) byId.set(c.jobId, c.file);
+    return byId;
   }
+  /** Send one tailored PDF from cvDir, or a JSON 404. `root` keeps the dot-file check to the file name. */
+  const sendCv = (res: Response, file: string | undefined, missing: string) => {
+    if (!file) {
+      res.status(404).json({ error: missing });
+      return;
+    }
+    res.sendFile(file, { root: deps.cvDir, headers: { 'Content-Type': 'application/pdf', 'Cache-Control': 'no-store' } }, (err) => {
+      if (err && !res.headersSent) res.status(404).json({ error: missing });
+    });
+  };
 
   const app = express();
   app.disable('x-powered-by');
@@ -136,7 +128,7 @@ export function createApp(deps: AppDeps): express.Express {
   app.get('/api/jobs', (req, res) => {
     const q = (k: string) => (typeof req.query[k] === 'string' && req.query[k] ? (req.query[k] as string) : undefined);
     const status = q('status');
-    const cvs = cvFiles();
+    const cvs = newestCvs();
     res.json(deps.repo.list({
       status: status && (isStatus(status) || status === 'ghosted') ? status : undefined,
       company: q('company'),
@@ -148,7 +140,8 @@ export function createApp(deps: AppDeps): express.Express {
     const id = parseId(req.params.id);
     const job = id === undefined ? undefined : deps.repo.get(id);
     if (!job) return notFound(res);
-    res.json({ ...job, hasCv: cvFiles().has(job.id) });
+    const cvs = listTailoredCvs(deps.cvDir).filter((c) => c.jobId === job.id).map((c) => ({ file: c.file, at: c.at, url: cvUrl(c.file) }));
+    res.json({ ...job, hasCv: cvs.length > 0, cvs });
   });
 
   app.post('/api/jobs/:id/status', (req, res) => {
@@ -187,20 +180,18 @@ export function createApp(deps: AppDeps): express.Express {
     }
   });
 
-  // The path comes from the stored job, never from the request.
+  // The newest tailored CV of a job. The path comes from the folder listing, never from the request.
   app.get('/api/jobs/:id/cv', (req, res) => {
     const id = parseId(req.params.id);
     const job = id === undefined ? undefined : deps.repo.get(id);
     if (!job) return notFound(res);
-    const name = cvFiles().get(job.id);
-    if (!name) {
-      res.status(404).json({ error: 'no tailored CV for this job yet' });
-      return;
-    }
-    // `root` keeps the dot-file check to the file name, so a dot folder above cvs/ does not hide it.
-    res.sendFile(name, { root: deps.cvDir, headers: { 'Content-Type': 'application/pdf', 'Cache-Control': 'no-store' } }, (err) => {
-      if (err && !res.headersSent) res.status(404).json({ error: 'no tailored CV for this job yet' });
-    });
+    sendCv(res, newestCvs().get(job.id), 'no tailored CV for this job yet');
+  });
+
+  // One tailored CV by file name: only a name the folder listing has, so nothing outside cvDir can be asked for.
+  app.get('/api/cvs/:file', (req, res) => {
+    const known = listTailoredCvs(deps.cvDir).find((c) => c.file === req.params.file);
+    sendCv(res, known?.file, 'no such CV');
   });
 
   // Search settings: which countries the job-search skill looks in, and whether the user needs a visa in each.
