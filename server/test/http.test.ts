@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { tailoredCvPath } from '../src/cv.ts';
 import { createApp } from '../src/http.ts';
 import { openDb } from '../src/db.ts';
@@ -102,9 +102,10 @@ test('GET /api/jobs filters', () => withServer(async (base) => {
 const sendJson = (url: string, body: unknown, origin?: string) =>
   fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...(origin ? { origin } : {}) }, body: JSON.stringify(body) });
 
-function writeCv(cvDir: string, j: { id: number; company: string; title: string }) {
-  const pdf = tailoredCvPath(cvDir, j).replace(/\.md$/, '.pdf');
-  writeFileSync(pdf, '%PDF-1.4 test');
+function writeCv(cvDir: string, j: { id: number; company: string; title: string }, at = new Date('2026-12-01T10:00:00Z'), text = '%PDF-1.4 test') {
+  const pdf = tailoredCvPath(cvDir, j, at).replace(/\.md$/, '.pdf');
+  writeFileSync(pdf, text);
+  return basename(pdf);
 }
 
 test('GET /api/jobs/:id returns the job with its timeline and CV flag', () => withServer(async (base, repo) => {
@@ -161,6 +162,36 @@ test('GET /api/jobs/:id/cv serves only that job\'s tailored PDF', () => withServ
   const list = await (await fetch(`${base}/api/jobs`)).json();
   assert.equal(list[0].hasCv, true);
   assert.equal((await (await fetch(`${base}/api/jobs/${j.id}`)).json()).hasCv, true);
+}));
+
+test('a job lists every tailored CV, newest first, and /cv serves the newest', () => withServer(async (base, repo, cvDir) => {
+  const { job: j } = repo.upsert(job);
+  const older = writeCv(cvDir, j, new Date('2026-12-01T10:00:00Z'), '%PDF old');
+  const newer = writeCv(cvDir, j, new Date('2026-12-05T10:00:00Z'), '%PDF new');
+  const body = await (await fetch(`${base}/api/jobs/${j.id}`)).json();
+  assert.deepEqual(body.cvs, [
+    { file: newer, at: '2026-12-05T10:00:00.000Z', url: `/api/cvs/${encodeURIComponent(newer)}` },
+    { file: older, at: '2026-12-01T10:00:00.000Z', url: `/api/cvs/${encodeURIComponent(older)}` },
+  ]);
+  assert.equal(await (await fetch(`${base}/api/jobs/${j.id}/cv`)).text(), '%PDF new');
+}));
+
+test('GET /api/cvs/:file serves a tailored CV by name and nothing else', () => withServer(async (base, repo, cvDir, dataDir) => {
+  const { job: j } = repo.upsert({ ...job, company: 'شركة النور' });
+  const name = writeCv(cvDir, j);
+  const res = await fetch(`${base}/api/cvs/${encodeURIComponent(name)}`);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'application/pdf');
+  assert.equal(await res.text(), '%PDF-1.4 test');
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(join(dataDir, 'base-cv.pdf'), PDF);
+  writeFileSync(join(cvDir, `${name.replace(/\.pdf$/, '.md')}`), '# md');
+  for (const bad of ['nope.pdf', '1-missing-20261201-100000.pdf', encodeURIComponent('../data/base-cv.pdf'), '..%5Cdata%5Cbase-cv.pdf',
+    encodeURIComponent(name.replace(/\.pdf$/, '.md'))]) {
+    const r = await fetch(`${base}/api/cvs/${bad}`);
+    assert.equal(r.status, 404, bad);
+    assert.match(r.headers.get('content-type') ?? '', /json/, bad);
+  }
 }));
 
 test('the dashboard\'s own origin may write; other sites may not', () => withServer(async (base, repo) => {
