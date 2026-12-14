@@ -1,11 +1,11 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { type AppDeps, CV_PDF_NAME } from './http.ts';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
+import { type AppDeps, CV_PDF_NAME, setupStatus } from './http.ts';
 import { DECISIONS, type Job } from './jobs.ts';
 import { matchJobsForEmail } from './match.ts';
-import { saveTailoredCv } from './cv.ts';
+import { CV_PDF_MAX, saveTailoredCv, storeBaseCvPdf } from './cv.ts';
 import { STATUSES } from './status.ts';
 import { COUNTRIES } from './countries.ts';
 
@@ -176,6 +176,57 @@ export function createMcpServer({ repo, cvDir, dataDir }: AppDeps): McpServer {
       livesIn: z.string().optional().describe('Country the user lives in now'),
     },
   }, guard((args) => ({ profile: repo.setProfile(args, 'claude') })));
+
+  // ---------- First-run setup (the /setup skill) ----------
+
+  const status = () => ({ ...setupStatus({ repo, cvDir, dataDir }), countries: searchSettings().countries });
+
+  server.registerTool('get_setup_status', {
+    description: 'Where first-run setup stands: whether the CV PDF and its text exist, the profile, the target countries (with '
+      + 'needsVisa), which connections have been seen (Claude, the browser extension, Gmail), whether setup is done, and `left`: '
+      + 'the steps still open.',
+    inputSchema: {},
+  }, guard(() => status()));
+
+  server.registerTool('import_cv_pdf', {
+    description: "Use a PDF on the user's computer as their CV, exactly as uploading it in the dashboard does (replaces the "
+      + 'previous one). Give the absolute path the user gave or confirmed. Then call get_base_cv: it asks you to read the PDF and '
+      + 'save its text. Returns the setup status.',
+    inputSchema: { path: z.string().min(1).describe('Absolute path to the PDF, e.g. C:\\Users\\me\\Documents\\CV.pdf') },
+  }, guard(({ path }) => {
+    if (!isAbsolute(path)) throw new Error('give the absolute path to the PDF');
+    const st = (() => { try { return statSync(path); } catch { throw new Error(`no file at ${path}`); } })();
+    if (!st.isFile()) throw new Error(`${path} is not a file`);
+    if (st.size > CV_PDF_MAX) throw new Error('the CV PDF must be 5 MB or smaller');
+    storeBaseCvPdf(repo, dataDir, readFileSync(path));
+    return status();
+  }));
+
+  server.registerTool('set_target_countries', {
+    description: 'Replace the countries the job search targets (codes from get_search_settings `available`, e.g. ["NL", "DE"]), '
+      + 'optionally with whether the user needs a visa in each. Only what the user chose in this chat (confirmedByUser: true); '
+      + 'never pick countries or visa needs yourself. Returns the search settings.',
+    inputSchema: {
+      countries: z.array(z.string()).describe('Country codes, in the order the user gave them'),
+      needsVisa: z.record(z.string(), z.boolean()).optional().describe('Country code → whether the user needs a visa there'),
+      confirmedByUser: z.boolean().optional().describe('true only when the user chose them themselves in this chat'),
+    },
+  }, guard(({ countries, needsVisa, confirmedByUser }) => {
+    if (confirmedByUser !== true) throw new Error('Ask the user and save only their own choice, with confirmedByUser: true.');
+    if (!countries.length) throw new Error('pick at least one country');
+    repo.setTargetCountries(countries, needsVisa);
+    return searchSettings();
+  }));
+
+  server.registerTool('finish_setup', {
+    description: "Mark first-run setup done, so the dashboard stops showing the setup wizard. Set gmailConnected: true only when "
+      + "Gmail tools are available to you in this session. Returns the setup status; `left` lists what the user may still do.",
+    inputSchema: { gmailConnected: z.boolean().optional() },
+  }, guard(({ gmailConnected }) => {
+    if (gmailConnected === true) repo.setGmailConfirmed(true);
+    repo.setSetupDone();
+    return status();
+  }));
 
   server.registerTool('save_tailored_cv', {
     description: 'Save a CV tailored to this job: the full CV in markdown, based on get_base_cv. Keep every fact true; reorder, reword and emphasise to match the job description. Produces a PDF; returns its path to give the user. Each call keeps a new version (older ones stay) and never changes the base CV; the user opens them from the job page in the dashboard (http://127.0.0.1:4177/#/job/<id>).',

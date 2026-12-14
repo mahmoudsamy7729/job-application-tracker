@@ -26,10 +26,11 @@ Everything stays on your computer: `data/tracker.db` (jobs), `cvs/` (tailored CV
    claude mcp add --transport http --scope user my-tracker http://127.0.0.1:4177/mcp
    ```
 5. **Connect Gmail** in Claude (Settings → Connectors → Gmail) so Claude can read your replies.
-6. **Finish setup in the dashboard:** open <http://127.0.0.1:4177/>. The first time, it walks you through
-   uploading your CV (PDF), your job-search profile, your target countries and the connections above. For the
-   profile, say *"set up my job search"* in a Claude Code session in this folder: Claude reads your CV, fills
-   in your job titles, experience, languages, skills and where you live. With each target country you tick
+6. **Finish setup:** the quickest way is `/setup` in a Claude Code session in this folder. Claude imports your
+   CV PDF (give it the path), fills your job-search profile from it (job titles, experience, languages, skills
+   and where you live), asks which countries you want and whether you need a visa in each, and tells you the two
+   steps only you can do (the extension above and Gmail). Or do it by hand in the dashboard
+   (<http://127.0.0.1:4177/>): the first time, it walks you through the same steps. With each target country you tick
    whether you need a visa there (it starts ticked everywhere except where you live). You can change all of it
    later under **Settings**.
 

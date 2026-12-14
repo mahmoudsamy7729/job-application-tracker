@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -34,11 +34,11 @@ const call = async (client: Client, name: string, args: Record<string, unknown> 
   (await client.callTool({ name, arguments: args })) as ToolResult;
 const json = (r: ToolResult) => JSON.parse(r.content[0]!.text);
 
-test('lists the thirteen tools', () => withClient(async (client) => {
+test('lists the seventeen tools', () => withClient(async (client) => {
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map((t) => t.name).sort(), [
-    'add_note', 'find_jobs_for_email', 'get_base_cv', 'get_job', 'get_search_settings', 'list_jobs', 'save_job', 'save_rating',
-    'save_tailored_cv', 'set_base_cv', 'set_profile', 'set_visa_needs', 'update_status',
+    'add_note', 'find_jobs_for_email', 'finish_setup', 'get_base_cv', 'get_job', 'get_search_settings', 'get_setup_status', 'import_cv_pdf', 'list_jobs', 'save_job', 'save_rating',
+    'save_tailored_cv', 'set_base_cv', 'set_profile', 'set_target_countries', 'set_visa_needs', 'update_status',
   ]);
   for (const t of tools) assert.ok(t.description && t.description.length > 20, `${t.name} needs a description`);
 }));
@@ -277,4 +277,67 @@ test('save_rating refuses tailor without cvTips', () => withClient(async (client
 test('save_rating on an unknown job errors', () => withClient(async (client) => {
   const res = await call(client, 'save_rating', { id: 999, ...rating });
   assert.equal(res.isError, true);
+}));
+
+// ---------- Setup ----------
+
+const scratch = () => mkdtempSync(join(tmpdir(), 'my-tracker-setup-'));
+const pdfBytes = Buffer.from('%PDF-1.7\n% demo CV\n%%EOF\n');
+
+test('import_cv_pdf copies a PDF and get_base_cv then asks to read it', () => withClient(async (client, repo, dataDir) => {
+  const src = join(scratch(), 'My CV.pdf');
+  writeFileSync(src, pdfBytes);
+  const res = await call(client, 'import_cv_pdf', { path: src });
+  assert.equal(res.isError, undefined, res.content[0]!.text);
+  assert.deepEqual(readFileSync(join(dataDir, 'base-cv.pdf')), pdfBytes);
+  assert.equal(json(res).cv.pdf, true);
+  assert.ok(repo.getSetupState().cvPdfAt);
+  const cv = (await call(client, 'get_base_cv')).content[0]!.text;
+  assert.match(cv, /base-cv\.pdf\. Read it/);
+}));
+
+test('import_cv_pdf refuses relative, missing, non-PDF and too-big files', () => withClient(async (client, _repo, dataDir) => {
+  const dir = scratch();
+  const text = join(dir, 'cv.pdf');
+  writeFileSync(text, 'not a pdf');
+  const big = join(dir, 'big.pdf');
+  writeFileSync(big, Buffer.concat([pdfBytes, Buffer.alloc(5 * 1024 * 1024)]));
+  for (const path of ['cv.pdf', join(dir, 'missing.pdf'), text, big, dir]) {
+    const res = await call(client, 'import_cv_pdf', { path });
+    assert.equal(res.isError, true, path);
+  }
+  assert.equal(existsSync(join(dataDir, 'base-cv.pdf')), false);
+}));
+
+test('set_target_countries saves countries and visa answers', () => withClient(async (client, repo) => {
+  const res = await call(client, 'set_target_countries', { countries: ['NL', 'DE'], needsVisa: { NL: true, DE: false }, confirmedByUser: true });
+  assert.equal(res.isError, undefined, res.content[0]!.text);
+  assert.deepEqual(repo.getTargetCountries(), ['NL', 'DE']);
+  assert.equal(repo.getVisaNeeds().DE, false);
+  assert.deepEqual(json(res).countries.map((c: { code: string }) => c.code), ['NL', 'DE']);
+}));
+
+test('set_target_countries refuses without confirmedByUser, with unknown codes, or an empty list', () => withClient(async (client, repo) => {
+  repo.setTargetCountries(['NL']);
+  for (const args of [{ countries: ['DE'] }, { countries: ['XX'], confirmedByUser: true }, { countries: [], confirmedByUser: true }]) {
+    assert.equal((await call(client, 'set_target_countries', args)).isError, true, JSON.stringify(args));
+  }
+  assert.deepEqual(repo.getTargetCountries(), ['NL']);
+}));
+
+test('get_setup_status lists what is left', () => withClient(async (client) => {
+  const s = json(await call(client, 'get_setup_status'));
+  assert.equal(s.setupDone, false);
+  assert.equal(s.cv.pdf, false);
+  const left = s.left.join('\n');
+  for (const step of [/CV/, /profile/i, /countr/i, /extension/i, /Gmail/]) assert.match(left, step);
+}));
+
+test('finish_setup marks setup done and records gmail when connected', () => withClient(async (client, repo) => {
+  const res = await call(client, 'finish_setup', { gmailConnected: true });
+  assert.equal(res.isError, undefined);
+  assert.equal(repo.getSetupState().setupDone, true);
+  assert.equal(repo.getSetupState().seen.gmailConfirmed, true);
+  assert.equal(json(res).setupDone, true);
+  assert.doesNotMatch(json(res).left.join('\n'), /Gmail/);
 }));
