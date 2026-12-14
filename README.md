@@ -80,8 +80,11 @@ Loading the browser extension and connecting Gmail stay manual (steps 3 and 5 be
   or run `/job-search`. Claude searches LinkedIn in your browser (Claude in Chrome, signed in to
   LinkedIn), slowly and with a cap so it stays close to normal browsing (set how many jobs it reads and keeps under
   **Settings → Search limits**), for recent jobs that fit
-  your CV and profile, saves the good ones as *Saved* with a note on why they fit, and lists what it skipped and why. It only reads LinkedIn; it never applies or messages anyone. You can
-  override for one run: *"find Python jobs in Germany posted today"*. Change what it looks for in your
+  your CV and profile. It then reads the public job sites: Google Careers, Arbeitnow (Germany, UK, France,
+  Switzerland, with a visa sponsorship filter) and Relocate.me (jobs with relocation help). It saves the good ones as
+  *Saved* with a note on why they fit, skips a job already saved from another site, and lists what it skipped and why.
+  It only reads these sites; it never applies or messages anyone. You can
+  override for one run: *"find Python jobs in Germany posted today"*, *"only Arbeitnow"*, *"skip Relocate.me"*. Change what it looks for in your
   profile (Settings); the fit rules themselves are plain text in `.claude/skills/job-search/SKILL.md`.
 - **Rate your saved jobs:** say *"rate my jobs"* or run `/rate-jobs`. Claude scores each saved job out of 100
   against your CV and profile and says whether to apply as is, tailor your CV first (and what to change), or skip it.
