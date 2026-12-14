@@ -2,7 +2,7 @@
 // through text nodes and attribute setters (see `h`), never as HTML.
 import {
   STATUS_ORDER, PICKABLE, statusLabel, countByStatus, filterJobs, sortJobs, relativeTime, formatDate,
-  lastUpdate, timeline, connectionStatus, cleanList, profilePatch,
+  lastUpdate, timeline, connectionStatus, cleanList, profilePatch, searchCountries,
 } from './view.js';
 
 /** @typedef {import('./view.js').Job} Job */
@@ -497,29 +497,125 @@ function profileSource(p) {
   return '';
 }
 
-const VISA_HELP = 'Tick “I need a visa” where an employer would have to sponsor your visa. Jobs that say they don’t sponsor are '
-  + 'skipped only in those countries.';
+const VISA_HELP = 'Search and pick your countries. For each one, tick “I need a visa” if an employer there would have to sponsor '
+  + 'your visa: jobs that say they don’t sponsor are skipped only in those countries.';
+
+/** A country's flag, from public/flags. @param {string} code */
+function flag(code) {
+  return h('img', { class: 'flag', src: `/flags/${code.toLowerCase()}.svg`, alt: '', width: 20, height: 15, loading: 'lazy' });
+}
+
+let comboIds = 0;
 
 /**
- * The country checkboxes, each with its own visa answer once it is picked.
+ * Pick countries from a dropdown you can search; each picked country is listed below it with its own visa answer.
  * @param {Country[]} countries @param {() => void} [onChange]
  */
 function countryPicker(countries, onChange = () => {}) {
-  const rows = countries.map((c) => {
-    const box = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', name: 'country', value: c.code, checked: c.selected, onchange: onChange }));
-    const visa = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', name: `visa-${c.code}`, checked: c.needsVisa,
-      'aria-label': `I need a visa to work in ${c.name}` }));
-    const el = h('div', { class: 'country' },
-      h('label', { class: 'country-pick' }, box, c.name),
-      h('label', { class: 'country-visa' }, visa, 'I need a visa'));
-    return { code: c.code, box, visa, el };
+  const id = `country-list-${++comboIds}`;
+  const picked = new Set(countries.filter((c) => c.selected).map((c) => c.code));
+  /** @type {Record<string, boolean>} */
+  const visa = Object.fromEntries(countries.map((c) => [c.code, c.needsVisa]));
+  /** @type {Country[]} */
+  let shown = [];
+  let active = -1;
+
+  const input = /** @type {HTMLInputElement} */ (h('input', {
+    type: 'text', class: 'combo-input', role: 'combobox', 'aria-expanded': 'false', 'aria-controls': id,
+    'aria-autocomplete': 'list', 'aria-label': 'Search countries', placeholder: 'Search countries…', autocomplete: 'off',
+  }));
+  const list = h('ul', { id, class: 'combo-list', role: 'listbox', 'aria-label': 'Countries', 'aria-multiselectable': 'true', hidden: true });
+  const pickedList = h('ul', { class: 'picked-countries', 'aria-label': 'Picked countries' });
+
+  const optionId = (/** @type {string} */ code) => `${id}-${code}`;
+  const isOpen = () => !list.hidden;
+  const open = () => {
+    if (isOpen()) return;
+    list.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+    renderList();
+  };
+  const close = () => {
+    list.hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+    active = -1;
+  };
+
+  const toggle = (/** @type {string} */ code) => {
+    if (picked.has(code)) picked.delete(code);
+    else picked.add(code);
+    renderPicked();
+    document.getElementById(optionId(code))?.setAttribute('aria-selected', String(picked.has(code)));
+    onChange();
+  };
+
+  /** Highlight option `i` (wrapping around the list), or none when `i` is null. @param {number | null} i */
+  const setActive = (i) => {
+    active = i === null || !shown.length ? -1 : (i + shown.length) % shown.length;
+    list.querySelectorAll('[role="option"]').forEach((el, n) => el.classList.toggle('active', n === active));
+    if (active < 0) input.removeAttribute('aria-activedescendant');
+    else {
+      input.setAttribute('aria-activedescendant', optionId(shown[active].code));
+      list.children[active]?.scrollIntoView({ block: 'nearest' });
+    }
+  };
+
+  function renderList() {
+    shown = searchCountries(countries, input.value);
+    list.replaceChildren(...(shown.length
+      ? shown.map((c) => h('li', {
+          id: optionId(c.code), role: 'option', class: 'combo-option', 'aria-selected': String(picked.has(c.code)),
+          // mousedown, not click, so the search box keeps focus and the list stays open
+          onmousedown: (/** @type {MouseEvent} */ e) => { e.preventDefault(); toggle(c.code); },
+        }, flag(c.code), h('span', { class: 'combo-name' }, c.name), h('span', { class: 'combo-check', 'aria-hidden': 'true' }, '✓')))
+      : [h('li', { class: 'combo-empty muted' }, 'No country matches. More countries can be added on request.')]));
+    list.scrollTop = 0; // a new list starts at its top, not where the old one was scrolled to
+    setActive(input.value.trim() ? 0 : null);
+  }
+
+  function renderPicked() {
+    const rows = countries.filter((c) => picked.has(c.code)).map((c) => {
+      const box = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', checked: visa[c.code],
+        'aria-label': `I need a visa to work in ${c.name}`, onchange: () => { visa[c.code] = box.checked; } }));
+      return h('li', { class: 'picked-country' },
+        flag(c.code), h('span', { class: 'picked-name' }, c.name),
+        h('label', { class: 'picked-visa' }, box, 'I need a visa'),
+        h('button', { type: 'button', class: 'picked-remove', 'aria-label': `Remove ${c.name}`, onclick: () => toggle(c.code) }, '×'));
+    });
+    pickedList.replaceChildren(...(rows.length ? rows : [h('li', { class: 'picked-empty muted' }, 'No countries picked yet.')]));
+  }
+
+  input.addEventListener('focus', open);
+  input.addEventListener('click', open);
+  input.addEventListener('input', () => { open(); renderList(); });
+  input.addEventListener('blur', close);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!isOpen()) open();
+      if (e.key === 'ArrowDown') setActive(active + 1);
+      else setActive(active < 0 ? -1 : active - 1);
+    } else if (e.key === 'Enter') {
+      if (!isOpen() || active < 0) return;
+      e.preventDefault();
+      toggle(shown[active].code);
+      input.value = '';
+      renderList();
+    } else if (e.key === 'Escape' && isOpen()) {
+      e.preventDefault();
+      close();
+    }
   });
-  const picked = () => rows.filter((r) => r.box.checked);
+
+  renderPicked();
   return {
-    el: h('div', { class: 'country-grid' }, ...rows.map((r) => r.el)),
-    get: () => picked().map((r) => r.code),
+    el: h('div', { class: 'country-picker' },
+      h('div', { class: 'combo' }, icon('search'), input, list),
+      pickedList),
+    get: () => countries.filter((c) => picked.has(c.code)).map((c) => c.code),
     /** @returns {Record<string, boolean>} the visa answer of each picked country */
-    visa: () => Object.fromEntries(picked().map((r) => [r.code, r.visa.checked])),
+    visa: () => Object.fromEntries([...picked].map((code) => [code, visa[code]])),
   };
 }
 

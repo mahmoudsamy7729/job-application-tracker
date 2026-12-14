@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   STATUS_ORDER, statusLabel, countByStatus, filterJobs, sortJobs, relativeTime, formatDate, eventSummary, lastUpdate, timeline,
-  connectionStatus, cleanList, profilePatch,
+  connectionStatus, cleanList, profilePatch, searchCountries,
 } from '../public/view.js';
 
 type J = Parameters<typeof countByStatus>[0][number];
@@ -125,4 +125,21 @@ test('profilePatch sends only what the person changed', () => {
     { titles: ['AI Engineer', 'LLM Engineer'], languages: [] });
   const empty = { titles: [] as string[], yearsExperience: null as number | null, languages: [] as string[], skills: [] as string[], livesIn: '' };
   assert.deepEqual(profilePatch(empty, { ...empty, yearsExperience: 2 }), { yearsExperience: 2 });
+});
+
+test('searchCountries matches names, codes and common short names, best first', () => {
+  const list = [
+    { code: 'NL', name: 'Netherlands' }, { code: 'DE', name: 'Germany' }, { code: 'GB', name: 'United Kingdom' },
+    { code: 'AE', name: 'United Arab Emirates' }, { code: 'US', name: 'United States' }, { code: 'SE', name: 'Sweden' },
+  ];
+  const codes = (q: string) => searchCountries(list, q).map((c) => c.code);
+  assert.deepEqual(codes(''), ['NL', 'DE', 'GB', 'AE', 'US', 'SE']);
+  assert.deepEqual(codes('  ger '), ['DE']);
+  assert.deepEqual(codes('united'), ['GB', 'AE', 'US']);
+  assert.deepEqual(codes('states'), ['US']);
+  assert.deepEqual(codes('uk'), ['GB']);
+  assert.deepEqual(codes('UAE'), ['AE']);
+  assert.deepEqual(codes('holland'), ['NL']);
+  assert.deepEqual(codes('de'), ['DE', 'SE']); // the code first, then names containing it ("Sweden")
+  assert.deepEqual(codes('xyz'), []);
 });

@@ -9,6 +9,7 @@ import { tailoredCvPath } from '../src/cv.ts';
 import { createApp } from '../src/http.ts';
 import { openDb } from '../src/db.ts';
 import { createJobsRepo } from '../src/jobs.ts';
+import { COUNTRIES } from '../src/countries.ts';
 
 const EXT = 'chrome-extension://abcdefghijklmnop';
 const job = { title: 'Backend Engineer', company: 'Acme', url: 'https://www.linkedin.com/jobs/view/123/', description: 'Go backend role' };
@@ -389,4 +390,13 @@ test('requests from the extension and Claude are recorded', () => withServer(asy
 test('a dashboard visit is not recorded as the extension', () => withServer(async (base, repo) => {
   await fetch(`${base}/api/jobs`, { headers: { origin: base } });
   assert.equal(repo.getSetupState().seen.extension, null);
+}));
+
+test('every supported country has a flag the dashboard can load', () => withServer(async (base) => {
+  for (const c of COUNTRIES) {
+    const res = await fetch(`${base}/flags/${c.code.toLowerCase()}.svg`);
+    assert.equal(res.status, 200, c.code);
+    assert.match(res.headers.get('content-type') ?? '', /^image\/svg\+xml/, c.code);
+    assert.match(await res.text(), /^<svg/, c.code);
+  }
 }));
