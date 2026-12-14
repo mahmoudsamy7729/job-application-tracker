@@ -53,6 +53,11 @@ Everything stays on your computer: `data/tracker.db` (jobs), `cvs/` (tailored CV
   your CV and profile, saves the good ones as *Saved* with a note on why they fit, and lists what it skipped and why. It only reads LinkedIn; it never applies or messages anyone. You can
   override for one run: *"find Python jobs in Germany posted today"*. Change what it looks for in your
   profile (Settings); the fit rules themselves are plain text in `.claude/skills/job-search/SKILL.md`.
+- **Rate your saved jobs:** say *"rate my jobs"* or run `/rate-jobs`. Claude scores each saved job out of 100
+  against your CV and profile and says whether to apply as is, tailor your CV first (and what to change), or skip it.
+  The score shows in the job list (sort by *Best match*) and the details on each job's page. Ask about one job with
+  *"should I apply to the Acme job?"*. It never changes a job's status; the rubric is plain text in
+  `.claude/skills/rate-jobs/SKILL.md`.
 - **Ask Claude where you stand:** *"Which jobs are in interview?"*, *"Which applications ghosted me?"*
   (no news for 21+ days).
 

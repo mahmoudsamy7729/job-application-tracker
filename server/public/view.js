@@ -10,8 +10,14 @@
  *   id: number, title: string, company: string, url: string, description: string,
  *   source: string | null, location: string | null, status: Status, displayStatus: DisplayStatus,
  *   createdAt: string, appliedAt: string | null, updatedAt: string, lastActivityAt: string,
- *   lastEvent: EventLike | null, hasCv: boolean
+ *   lastEvent: EventLike | null, hasCv: boolean, rating: Rating | null
  * }} Job
+ */
+/** @typedef {'apply'|'tailor'|'skip'} Decision */
+/**
+ * @typedef {{
+ *   score: number, decision: Decision, summary: string, strengths: string[], gaps: string[], cvTips: string, ratedAt: string
+ * }} Rating
  */
 /** @typedef {{ title: string, detail: string, tone: string }} Summary */
 
@@ -55,14 +61,36 @@ export function filterJobs(jobs, f) {
 /**
  * @template {Job} T
  * @param {T[]} jobs
- * @param {'newest' | 'oldest' | 'updated'} mode
+ * @param {'newest' | 'oldest' | 'updated' | 'match'} mode
  * @returns {T[]}
  */
 export function sortJobs(jobs, mode) {
   /** @type {(j: Job) => string} */
   const key = mode === 'updated' ? (j) => j.lastActivityAt : (j) => j.createdAt;
   const dir = mode === 'oldest' ? 1 : -1;
-  return [...jobs].sort((a, b) => (key(a) < key(b) ? -dir : key(a) > key(b) ? dir : b.id - a.id));
+  /** @param {Job} a @param {Job} b */
+  const byDate = (a, b) => (key(a) < key(b) ? -dir : key(a) > key(b) ? dir : b.id - a.id);
+  // Best match: highest score first, unrated jobs last, newest first within the same score.
+  /** @param {Job} a @param {Job} b */
+  const byMatch = (a, b) => (b.rating?.score ?? -1) - (a.rating?.score ?? -1) || byDate(a, b);
+  return [...jobs].sort(mode === 'match' ? byMatch : byDate);
+}
+
+/**
+ * Colour band of a match score: 75+ good, 50–74 fair, under 50 poor.
+ * @param {number} score
+ * @returns {'good' | 'fair' | 'poor'}
+ */
+export function matchBand(score) {
+  return score >= 75 ? 'good' : score >= 50 ? 'fair' : 'poor';
+}
+
+/** @type {Record<Decision, string>} */
+const DECISION_LABELS = { apply: 'Apply', tailor: 'Tailor CV, then apply', skip: 'Skip' };
+
+/** @param {Decision} d */
+export function decisionLabel(d) {
+  return DECISION_LABELS[d] ?? d;
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

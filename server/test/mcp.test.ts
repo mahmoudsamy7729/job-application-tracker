@@ -34,10 +34,10 @@ const call = async (client: Client, name: string, args: Record<string, unknown> 
   (await client.callTool({ name, arguments: args })) as ToolResult;
 const json = (r: ToolResult) => JSON.parse(r.content[0]!.text);
 
-test('lists the twelve tools', () => withClient(async (client) => {
+test('lists the thirteen tools', () => withClient(async (client) => {
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map((t) => t.name).sort(), [
-    'add_note', 'find_jobs_for_email', 'get_base_cv', 'get_job', 'get_search_settings', 'list_jobs', 'save_job',
+    'add_note', 'find_jobs_for_email', 'get_base_cv', 'get_job', 'get_search_settings', 'list_jobs', 'save_job', 'save_rating',
     'save_tailored_cv', 'set_base_cv', 'set_profile', 'set_visa_needs', 'update_status',
   ]);
   for (const t of tools) assert.ok(t.description && t.description.length > 20, `${t.name} needs a description`);
@@ -250,4 +250,31 @@ test('find_jobs_for_email marks Gmail as used', () => withClient(async (client, 
   assert.equal(repo.getSetupState().seen.gmail, null);
   await call(client, 'find_jobs_for_email', { sender: 'a@b.c', subject: 'Hi' });
   assert.notEqual(repo.getSetupState().seen.gmail, null);
+}));
+
+const rating = { score: 64, decision: 'tailor', summary: 'Good stack, CV hides the AWS work', strengths: ['Node.js'], gaps: ['Asks 5 years'], cvTips: 'Move the AWS migration to the summary' };
+
+test('save_rating stores the rating and list_jobs returns it', () => withClient(async (client, repo) => {
+  const { job } = repo.upsert({ title: 'Engineer', company: 'Acme', url: 'https://acme.com/j/1', applied: false });
+  const res = await call(client, 'save_rating', { id: job.id, ...rating });
+  assert.equal(res.isError, undefined);
+  assert.equal(json(res).rating.score, 64);
+  assert.equal(json(res).description, undefined);
+  const [listed] = json(await call(client, 'list_jobs', { status: 'saved' }));
+  assert.equal(listed.rating.decision, 'tailor');
+  assert.equal(listed.rating.cvTips, 'Move the AWS migration to the summary');
+  assert.equal(listed.status, 'saved');
+}));
+
+test('save_rating refuses tailor without cvTips', () => withClient(async (client, repo) => {
+  const { job } = repo.upsert({ title: 'Engineer', company: 'Acme', url: 'https://acme.com/j/1', applied: false });
+  const { cvTips: _c, ...noTips } = rating;
+  const res = await call(client, 'save_rating', { id: job.id, ...noTips });
+  assert.equal(res.isError, true);
+  assert.equal(repo.get(job.id)!.rating, null);
+}));
+
+test('save_rating on an unknown job errors', () => withClient(async (client) => {
+  const res = await call(client, 'save_rating', { id: 999, ...rating });
+  assert.equal(res.isError, true);
 }));

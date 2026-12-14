@@ -8,7 +8,7 @@ function job(company: string, updatedAt = '2026-12-01T00:00:00.000Z'): Job {
   const id = nextId++;
   return {
     id, title: 'Engineer', company, url: `https://example.com/${id}`, description: '', source: null, location: null,
-    status: 'applied', displayStatus: 'applied', createdAt: updatedAt, appliedAt: updatedAt, updatedAt, lastActivityAt: updatedAt, lastEvent: null,
+    status: 'applied', displayStatus: 'applied', createdAt: updatedAt, appliedAt: updatedAt, updatedAt, lastActivityAt: updatedAt, lastEvent: null, rating: null,
   };
 }
 

@@ -2,6 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../src/db.ts';
 import { createJobsRepo, NotFoundError, ValidationError } from '../src/jobs.ts';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const DAY = 86_400_000;
 
@@ -376,4 +380,83 @@ test('gmail confirmation', () => {
   assert.equal(repo.getSetupState().seen.gmailConfirmed, true);
   repo.setGmailConfirmed(false);
   assert.equal(repo.getSetupState().seen.gmailConfirmed, false);
+});
+
+// ---------- Rating ----------
+
+const goodRating = {
+  score: 82, decision: 'apply' as const, summary: 'Strong Go and API match',
+  strengths: ['Go APIs, 4 years'], gaps: ['No Kafka'], cvTips: '',
+};
+
+test('new jobs have no rating', () => {
+  const { repo } = setup();
+  assert.equal(repo.upsert(acme).job.rating, null);
+});
+
+test('setRating stores a rating on the job', () => {
+  const { repo, clock } = setup();
+  const { job } = repo.upsert(acme);
+  const rated = repo.setRating(job.id, goodRating);
+  const expected = { ...goodRating, ratedAt: clock().toISOString() };
+  assert.deepEqual(rated.rating, expected);
+  assert.deepEqual(repo.get(job.id)!.rating, expected);
+  assert.deepEqual(repo.list()[0]!.rating, expected);
+});
+
+test('setRating replaces the old rating and leaves status and updatedAt alone', () => {
+  const { repo, advance } = setup();
+  const { job } = repo.upsert({ ...acme, applied: false });
+  repo.setRating(job.id, goodRating);
+  advance(1);
+  const again = repo.setRating(job.id, { ...goodRating, score: 40, decision: 'skip', summary: 'Needs German' });
+  assert.equal(again.rating!.score, 40);
+  assert.equal(again.rating!.decision, 'skip');
+  assert.equal(again.status, 'saved');
+  assert.equal(again.updatedAt, job.updatedAt);
+  assert.equal(repo.get(job.id)!.events.length, 0);
+});
+
+test('setRating validates its input', () => {
+  const { repo } = setup();
+  const { job } = repo.upsert(acme);
+  const bad = [
+    { ...goodRating, score: 101 }, { ...goodRating, score: -1 }, { ...goodRating, score: 2.5 },
+    { ...goodRating, decision: 'maybe' }, { ...goodRating, summary: '  ' },
+    { ...goodRating, decision: 'tailor', cvTips: ' ' },
+  ];
+  for (const b of bad) assert.throws(() => repo.setRating(job.id, b as never), ValidationError, JSON.stringify(b));
+  assert.equal(repo.get(job.id)!.rating, null);
+});
+
+test('setRating on a missing job throws NotFoundError', () => {
+  const { repo } = setup();
+  assert.throws(() => repo.setRating(999, goodRating), NotFoundError);
+});
+
+test('a malformed stored rating reads as null', () => {
+  const db = openDb(':memory:');
+  const repo = createJobsRepo(db);
+  const { job } = repo.upsert(acme);
+  db.prepare('UPDATE jobs SET rating = ? WHERE id = ?').run('{', job.id);
+  assert.equal(repo.get(job.id)!.rating, null);
+  db.prepare('UPDATE jobs SET rating = ? WHERE id = ?').run('{"score":"high"}', job.id);
+  assert.equal(repo.get(job.id)!.rating, null);
+});
+
+test('openDb adds the rating column to an old database', () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'my-tracker-old-')), 'old.db');
+  const old = new DatabaseSync(path);
+  old.exec(`CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, company TEXT NOT NULL,
+    url TEXT NOT NULL UNIQUE, description TEXT NOT NULL DEFAULT '', source TEXT, location TEXT, status TEXT NOT NULL,
+    created_at TEXT NOT NULL, applied_at TEXT, updated_at TEXT NOT NULL)`);
+  old.prepare(`INSERT INTO jobs (title, company, url, status, created_at, updated_at) VALUES ('Dev', 'Old Co', 'https://old.test/1', 'saved', '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z')`).run();
+  old.close();
+  const db = openDb(path);
+  const repo = createJobsRepo(db);
+  assert.equal(repo.list()[0]!.company, 'Old Co');
+  assert.equal(repo.list()[0]!.rating, null);
+  repo.setRating(repo.list()[0]!.id, goodRating);
+  assert.equal(repo.list()[0]!.rating!.score, 82);
+  db.close();
 });

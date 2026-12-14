@@ -2,7 +2,7 @@
 // through text nodes and attribute setters (see `h`), never as HTML.
 import {
   STATUS_ORDER, PICKABLE, statusLabel, countByStatus, filterJobs, sortJobs, relativeTime, formatDate,
-  lastUpdate, timeline, connectionStatus, cleanList, profilePatch, searchCountries,
+  lastUpdate, timeline, connectionStatus, cleanList, profilePatch, searchCountries, matchBand, decisionLabel,
 } from './view.js';
 
 /** @typedef {import('./view.js').Job} Job */
@@ -22,7 +22,7 @@ const state = {
   /** @type {Job[]} */ jobs: [],
   /** @type {string} */ status: 'all',
   search: '',
-  /** @type {'newest'|'oldest'|'updated'} */ sort: 'newest',
+  /** @type {'newest'|'oldest'|'updated'|'match'} */ sort: 'newest',
 };
 
 // ---------- DOM helpers ----------
@@ -146,7 +146,8 @@ function renderOverview(setup = null) {
     state.sort = /** @type {any} */ (/** @type {HTMLSelectElement} */ (e.target).value); renderRows();
   } }, h('option', { value: 'newest', selected: state.sort === 'newest' }, 'Newest first'),
   h('option', { value: 'oldest', selected: state.sort === 'oldest' }, 'Oldest first'),
-  h('option', { value: 'updated', selected: state.sort === 'updated' }, 'Last update'));
+  h('option', { value: 'updated', selected: state.sort === 'updated' }, 'Last update'),
+  h('option', { value: 'match', selected: state.sort === 'match' }, 'Best match'));
 
   const rows = h('div', { role: 'rowgroup' });
   const foot = h('div', { class: 'table-foot' });
@@ -162,8 +163,8 @@ function renderOverview(setup = null) {
   const table = h('section', { class: 'card table', 'aria-label': 'Jobs' },
     h('div', { class: 'toolbar' }, h('label', { class: 'search' }, icon('search', '#667085'), search), statusSel, sortSel),
     h('div', { class: 'row head', role: 'row' },
-      ...['Job', 'Location', 'Status', 'Applied', 'Last update', 'CV'].map((t, i) =>
-        h('span', { role: 'columnheader', class: ['c-job', 'c-location', 'c-status', 'c-applied', 'c-update', 'c-cv'][i] }, t))),
+      ...['Job', 'Location', 'Status', 'Match', 'Applied', 'Last update', 'CV'].map((t, i) =>
+        h('span', { role: 'columnheader', class: ['c-job', 'c-location', 'c-status', 'c-match', 'c-applied', 'c-update', 'c-cv'][i] }, t))),
     rows, foot);
 
   app.replaceChildren(
@@ -183,6 +184,9 @@ function jobRow(j) {
       h('div', { class: 'muted small ellipsis' }, j.company)),
     h('div', { class: 'cell c-location ellipsis', title: j.location ?? '' }, j.location || '—'),
     h('div', { class: 'cell c-status' }, pill(j.displayStatus)),
+    h('div', { class: 'cell c-match' }, j.rating
+      ? matchBadge(j.rating.score, `${j.rating.score}/100 · ${decisionLabel(j.rating.decision)}: ${j.rating.summary}`)
+      : h('span', { class: 'muted' }, '—')),
     h('div', { class: 'cell c-applied' }, j.appliedAt ? formatDate(j.appliedAt) : '—'),
     h('div', { class: 'cell c-update' },
       h('div', { class: 'ellipsis', title: upd.text }, upd.text),
@@ -190,6 +194,11 @@ function jobRow(j) {
     h('div', { class: 'cell c-cv' }, j.hasCv
       ? h('a', { class: 'cv-link', href: `#/job/${j.id}`, title: 'Open it from the job’s page' }, 'Ready')
       : h('span', { class: 'muted' }, '—')));
+}
+
+/** @param {number} score @param {string} title */
+function matchBadge(score, title) {
+  return h('span', { class: `match m-${matchBand(score)}`, title, 'aria-label': `Match ${score} out of 100` }, String(score));
 }
 
 // ---------- Job detail ----------
@@ -238,7 +247,7 @@ async function renderDetail(id) {
   app.replaceChildren(backLink(), titleBlock,
     h('div', { class: 'columns' },
       h('div', { class: 'stack' }, descriptionCard(job), notesCard(job)),
-      h('div', { class: 'stack' }, detailsCard(job, posting), cvCard(job), timelineCard(job))));
+      h('div', { class: 'stack' }, detailsCard(job, posting), matchCard(job), cvCard(job), timelineCard(job))));
 }
 
 function backLink() {
@@ -308,6 +317,26 @@ function detailsCard(job, posting) {
     kv('Source', posting
       ? h('a', { href: posting, target: '_blank', rel: 'noopener noreferrer', class: 'ellipsis', title: posting }, host)
       : '—')));
+}
+
+/** Claude's rating of how well the job fits the CV. @param {Job} job */
+function matchCard(job) {
+  const r = job.rating;
+  /** @param {string} title @param {string[]} items */
+  const list = (title, items) => items.length > 0 && h('div', { class: 'match-list' },
+    h('h3', null, title), h('ul', null, ...items.map((i) => h('li', null, i))));
+  const body = r
+    ? h('div', null,
+      h('div', { class: 'match-head' }, matchBadge(r.score, `${r.score} out of 100`),
+        h('div', null, h('div', { class: `match-decision d-${r.decision}` }, decisionLabel(r.decision)),
+          h('div', { class: 'muted small' }, `${r.score}/100 · rated ${formatDate(r.ratedAt)}`))),
+      h('p', { class: 'match-summary' }, r.summary),
+      list('Strengths', r.strengths), list('Gaps', r.gaps),
+      r.cvTips && h('div', { class: 'match-list' }, h('h3', null, 'What to change in your CV'), h('p', { class: 'description' }, r.cvTips)))
+    : h('p', { class: 'muted' }, 'Not rated yet.');
+  return h('section', { class: 'card' }, h('div', { class: 'card-body' },
+    h('h2', null, 'Match'), body,
+    h('p', { class: 'muted small description' }, `${r ? 'Want a fresh rating?' : 'Want one?'} Ask Claude: “rate the ${job.company} job”.`)));
 }
 
 /** @param {Job & { cvs: CvFile[] }} job */
