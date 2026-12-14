@@ -1,9 +1,24 @@
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { Marked } from 'marked';
 import type { Job, JobsRepo } from './jobs.ts';
-import { NotFoundError } from './jobs.ts';
+import { NotFoundError, ValidationError } from './jobs.ts';
 import { htmlToPdf } from './pdf.ts';
+
+/** The user's uploaded CV, inside dataDir. */
+export const CV_PDF_NAME = 'base-cv.pdf';
+export const CV_PDF_MAX = 5 * 1024 * 1024;
+
+/** Save the user's CV PDF as dataDir/base-cv.pdf (atomically) and record when; throws ValidationError for a non-PDF or a file over 5 MB. */
+export function storeBaseCvPdf(repo: JobsRepo, dataDir: string, body: Buffer): void {
+  if (!body.subarray(0, 5).equals(Buffer.from('%PDF-'))) throw new ValidationError('the CV must be a PDF file');
+  if (body.length > CV_PDF_MAX) throw new ValidationError('the CV PDF must be 5 MB or smaller');
+  mkdirSync(dataDir, { recursive: true });
+  const tmp = join(dataDir, `${CV_PDF_NAME}.tmp`);
+  writeFileSync(tmp, body);
+  renameSync(tmp, join(dataDir, CV_PDF_NAME));
+  repo.recordCvPdfUpload();
+}
 
 const MAX_BASE = 61; // + "-yyyymmdd-hhmmss" (16) + ".md" = 80
 

@@ -1,18 +1,46 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { type JobsRepo, NotFoundError, ValidationError } from './jobs.ts';
 import { isStatus } from './status.ts';
 import { createMcpServer } from './mcp.ts';
 import { COUNTRIES } from './countries.ts';
-import { listTailoredCvs } from './cv.ts';
+import { CV_PDF_MAX, CV_PDF_NAME, listTailoredCvs, storeBaseCvPdf } from './cv.ts';
 
 export type AppDeps = { repo: JobsRepo; cvDir: string; dataDir: string };
 
-/** The user's uploaded CV, inside dataDir. */
-export const CV_PDF_NAME = 'base-cv.pdf';
-const CV_PDF_MAX = 5 * 1024 * 1024;
+export { CV_PDF_NAME };
+
+/**
+ * Where first-run setup stands (the dashboard wizard and Claude's /setup), with `left`: the steps still open,
+ * in plain words.
+ */
+export function setupStatus({ repo, dataDir }: AppDeps) {
+  const s = repo.getSetupState();
+  const pdf = existsSync(join(dataDir, CV_PDF_NAME));
+  const text = repo.getBaseCv() !== null;
+  const profile = repo.getProfile();
+  const countries = repo.getTargetCountries();
+  const left = [
+    ...(!pdf && !text ? ['Upload your CV (PDF)'] : []),
+    ...(pdf && (!text || (s.cvPdfAt !== null && (s.cvTextAt === null || s.cvPdfAt > s.cvTextAt)))
+      ? ['Turn the uploaded CV into text (get_base_cv)'] : []),
+    ...(profile.titles.length ? [] : ['Fill the job-search profile from the CV']),
+    ...(countries.length ? [] : ['Pick the target countries and whether a visa is needed in each']),
+    ...(s.seen.extension ? [] : ['Load the browser extension (README, step 3) and save one job with it']),
+    ...(s.seen.gmail || s.seen.gmailConfirmed ? [] : ['Connect Gmail in Claude (Settings → Connectors → Gmail)']),
+    ...(s.setupDone ? [] : ['Finish setup']),
+  ];
+  return {
+    setupDone: s.setupDone,
+    cv: { pdf, pdfAt: pdf ? s.cvPdfAt : null, text, textAt: text ? s.cvTextAt : null },
+    profile,
+    countries,
+    seen: s.seen,
+    left,
+  };
+}
 
 /**
  * Only the extension (chrome-extension://), the dashboard served by this same server, and clients
@@ -86,15 +114,14 @@ export function createApp(deps: AppDeps): express.Express {
   // The CV upload is a raw PDF body with its own limit; everything else is JSON.
   app.put('/api/cv', express.raw({ type: () => true, limit: CV_PDF_MAX }), (req, res) => {
     const body = req.body as unknown;
-    if (!req.is('application/pdf') || !Buffer.isBuffer(body) || !body.subarray(0, 5).equals(Buffer.from('%PDF-'))) {
-      res.status(400).json({ error: 'the CV must be a PDF file' });
+    try {
+      if (!req.is('application/pdf') || !Buffer.isBuffer(body)) throw new ValidationError('the CV must be a PDF file');
+      storeBaseCvPdf(deps.repo, deps.dataDir, body);
+    } catch (e) {
+      if (!(e instanceof ValidationError)) throw e;
+      res.status(400).json({ error: e.message });
       return;
     }
-    mkdirSync(deps.dataDir, { recursive: true });
-    const tmp = join(deps.dataDir, `${CV_PDF_NAME}.tmp`);
-    writeFileSync(tmp, body);
-    renameSync(tmp, join(deps.dataDir, CV_PDF_NAME));
-    deps.repo.recordCvPdfUpload();
     res.json({ ok: true, pdfAt: deps.repo.getSetupState().cvPdfAt });
   });
   app.use(express.json({ limit: '2mb' }));
@@ -217,19 +244,7 @@ export function createApp(deps: AppDeps): express.Express {
   });
 
   // First-run setup: CV, profile, countries and which connections have been seen.
-  const pdfExists = () => existsSync(join(deps.dataDir, CV_PDF_NAME));
-  const setupBody = () => {
-    const s = deps.repo.getSetupState();
-    const pdf = pdfExists();
-    const text = deps.repo.getBaseCv() !== null;
-    return {
-      setupDone: s.setupDone,
-      cv: { pdf, pdfAt: pdf ? s.cvPdfAt : null, text, textAt: text ? s.cvTextAt : null },
-      profile: deps.repo.getProfile(),
-      countries: deps.repo.getTargetCountries(),
-      seen: s.seen,
-    };
-  };
+  const setupBody = () => setupStatus(deps);
   const badRequest = (res: Response, e: unknown) => {
     if (!(e instanceof ValidationError)) throw e;
     res.status(400).json({ error: e.message });
