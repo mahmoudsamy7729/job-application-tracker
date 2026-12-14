@@ -24,11 +24,13 @@ It:
 
 To install somewhere else, first run `$env:MYTRACKER_DIR = 'D:\MY-Tracker'` in the same window.
 
-Already in a Claude Code session? Paste this instead:
+Already in Claude Code? Just say:
 
-> Install MY-Tracker: in PowerShell, set `$env:MYTRACKER_NO_LAUNCH = '1'` and run
-> `irm https://raw.githubusercontent.com/mahmoudsamy7729/job-application-tracker/main/scripts/install.ps1 | iex`.
-> Then tell me which folder to open a new session in, so I can type `/setup` there.
+> Install MY-Tracker from https://github.com/mahmoudsamy7729/job-application-tracker
+
+**For Claude:** to install, run the PowerShell command above. It notices it's running inside Claude Code and
+doesn't start another Claude. When it's done, tell the user the folder it printed: they open a new Claude Code
+session there and type `/setup` (the new session is what loads the `my-tracker` tools and the skills).
 
 Loading the browser extension and connecting Gmail stay manual (steps 3 and 5 below); `/setup` explains them.
 

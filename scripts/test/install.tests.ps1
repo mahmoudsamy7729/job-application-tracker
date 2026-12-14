@@ -96,5 +96,17 @@ try {
     Remove-Item -Recurse -Force $tmp2 -ErrorAction SilentlyContinue
 }
 
+# Test-ShouldLaunch: don't open another Claude when Claude itself runs the installer.
+$savedCC = $env:CLAUDECODE; $savedNL = $env:MYTRACKER_NO_LAUNCH
+Remove-Item Env:CLAUDECODE, Env:MYTRACKER_NO_LAUNCH -ErrorAction SilentlyContinue
+Assert-Equal (Test-ShouldLaunch) $true 'plain PowerShell window opens Claude'
+$env:CLAUDECODE = '1'
+Assert-Equal (Test-ShouldLaunch) $false 'inside Claude Code it does not'
+Remove-Item Env:CLAUDECODE
+$env:MYTRACKER_NO_LAUNCH = '1'
+Assert-Equal (Test-ShouldLaunch) $false 'MYTRACKER_NO_LAUNCH still works'
+Remove-Item Env:MYTRACKER_NO_LAUNCH
+if ($savedCC) { $env:CLAUDECODE = $savedCC }; if ($savedNL) { $env:MYTRACKER_NO_LAUNCH = $savedNL }
+
 if ($script:failures) { Write-Host "$script:failures failed" -ForegroundColor Red; exit 1 }
 Write-Host 'all passed'

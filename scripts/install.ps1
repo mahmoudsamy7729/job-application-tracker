@@ -9,7 +9,7 @@
 # Options (environment variables, since `irm | iex` can't take parameters):
 #   MYTRACKER_DIR        install folder (default %USERPROFILE%\MY-Tracker)
 #   MYTRACKER_REPO       where to clone from (default the GitHub repo)
-#   MYTRACKER_NO_LAUNCH  1 = don't start Claude at the end (when Claude is already running this script)
+#   MYTRACKER_NO_LAUNCH  1 = don't start Claude at the end (automatic when Claude Code runs this script)
 
 $DefaultRepo = 'https://github.com/mahmoudsamy7729/job-application-tracker.git'
 $HealthUrl = 'http://127.0.0.1:4177/api/health'
@@ -102,6 +102,10 @@ function Update-SessionPath {
     $user = [Environment]::GetEnvironmentVariable('Path', 'User')
     $env:Path = (@($machine, $user) | Where-Object { $_ }) -join ';'
 }
+
+# Open Claude on /setup at the end, unless Claude Code is the one running this (it sets CLAUDECODE=1 in its
+# shells) or MYTRACKER_NO_LAUNCH=1.
+function Test-ShouldLaunch { -not ($env:CLAUDECODE -eq '1' -or $env:MYTRACKER_NO_LAUNCH -eq '1') }
 
 if ($env:MYTRACKER_NO_MAIN -eq '1') { return }
 
@@ -216,7 +220,7 @@ function Install-MyTracker {
             & $claude mcp add --transport http --scope user my-tracker $McpUrl
             if ($LASTEXITCODE -ne 0) { Write-Warning 'Could not connect my-tracker; the folder''s .mcp.json still connects it there.' }
         }
-        if ($env:MYTRACKER_NO_LAUNCH -eq '1') {
+        if (-not (Test-ShouldLaunch)) {
             Write-Host "`nDone. Open a new Claude Code session in $dir and type /setup." -ForegroundColor Green
         } else {
             Write-Host "`nDone. Starting Claude on /setup: it asks for your CV and the countries you want." -ForegroundColor Green
