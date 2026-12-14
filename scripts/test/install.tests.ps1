@@ -26,6 +26,17 @@ Remove-Item Env:MYTRACKER_DIR
 Assert-Equal (Get-InstallDir) (Join-Path $env:USERPROFILE 'MY-Tracker') 'default folder'
 if ($saved) { $env:MYTRACKER_DIR = $saved }
 
+# Get-InstallFromLauncher: an existing install (the login launcher) is updated, not cloned again.
+$vbs = 'CreateObject("WScript.Shell").Run "cmd /c """"C:\Program Files\nodejs\node.exe"" ""D:\work\MY-Tracker\server\src\index.ts"" >> ""D:\work\MY-Tracker\data\server.log"" 2>&1""", 0, False'
+Assert-Equal (Get-InstallFromLauncher $vbs) 'D:\work\MY-Tracker' 'folder from the login launcher'
+Assert-Equal (Get-InstallFromLauncher '') $null 'no launcher'
+Assert-Equal (Get-InstallFromLauncher 'something else') $null 'launcher without MY-Tracker'
+$env:MYTRACKER_DIR = 'C:\x'
+Assert-Equal (Get-InstallDir -Existing 'D:\work\MY-Tracker') 'C:\x' 'MYTRACKER_DIR beats an existing install'
+Remove-Item Env:MYTRACKER_DIR
+Assert-Equal (Get-InstallDir -Existing 'D:\work\MY-Tracker') 'D:\work\MY-Tracker' 'existing install beats the default'
+if ($saved) { $env:MYTRACKER_DIR = $saved }
+
 # Get-RepoUrl
 Assert-Equal (Get-RepoUrl) 'https://github.com/mahmoudsamy7729/job-application-tracker.git' 'default repo'
 
