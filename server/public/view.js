@@ -175,6 +175,32 @@ export function cleanList(items, max) {
   return out.slice(0, max);
 }
 
+/** Other names people search for, lower case. */
+const COUNTRY_ALIASES = /** @type {Record<string, string[]>} */ ({
+  NL: ['holland'], GB: ['uk', 'great britain', 'britain', 'england'], AE: ['uae', 'emirates'], US: ['usa', 'us', 'america'], SA: ['ksa'],
+});
+
+/**
+ * The countries that match a search, best first: the code or a short name, then names that start with it,
+ * then names with a word that starts with it, then names that contain it. An empty search keeps the list.
+ * @template {{ code: string, name: string }} C
+ * @param {C[]} countries @param {string} query @returns {C[]}
+ */
+export function searchCountries(countries, query) {
+  const q = query.trim().toLowerCase();
+  if (!q) return [...countries];
+  /** @param {C} c */
+  const rank = (c) => {
+    const name = c.name.toLowerCase();
+    if (c.code.toLowerCase() === q || (COUNTRY_ALIASES[c.code] ?? []).includes(q)) return 0;
+    if (name.startsWith(q)) return 1;
+    if (name.split(/\s+/).some((w) => w.startsWith(q)) || (COUNTRY_ALIASES[c.code] ?? []).some((a) => a.startsWith(q))) return 2;
+    return name.includes(q) ? 3 : -1;
+  };
+  return countries.map((c, i) => ({ c, i, r: rank(c) })).filter((x) => x.r >= 0)
+    .sort((a, b) => a.r - b.r || a.i - b.i).map((x) => x.c);
+}
+
 /**
  * The profile fields the person actually changed, so a save never overwrites what Claude filled with values
  * the form only happened to show.
