@@ -47,9 +47,53 @@ function Get-FolderState([string]$Dir, [string]$RepoUrl) {
     if (-not (Get-ChildItem -LiteralPath $Dir -Force | Select-Object -First 1)) { return 'missing' }
     if (-not (Test-Path -LiteralPath (Join-Path $Dir '.git'))) { return 'other' }
     $origin = git -C $Dir remote get-url origin 2>$null
-    $norm = { param($u) ([string]$u).Trim().TrimEnd('/') -replace '\.git$', '' -replace '\\', '/' }
-    if ($origin -and (& $norm $origin) -ieq (& $norm $RepoUrl)) { return 'clone' }
+    if ($origin -and (ConvertTo-RepoKey $origin) -eq (ConvertTo-RepoKey $RepoUrl)) { return 'clone' }
     return 'other'
+}
+
+# A repo URL reduced to host/owner/name, so the https, SSH and local-path forms of one repo compare equal.
+function ConvertTo-RepoKey([string]$Url) {
+    $u = ([string]$Url).Trim().TrimEnd('/', '\') -replace '\.git$', '' -replace '\\', '/'
+    $u = $u -replace '^[a-zA-Z][a-zA-Z0-9+.-]+://', '' -replace '^[^@/]+@', '' -replace '^([^/:]+):(?!/)', '$1/'
+    return $u.ToLowerInvariant()
+}
+
+function Test-SameFolder([string]$A, [string]$B) {
+    $n = { param($p) [IO.Path]::GetFullPath($p).TrimEnd('\') }
+    return (& $n $A) -ieq (& $n $B)
+}
+
+# The .exe/.cmd of a command, never its .ps1 (blocked by Windows' default execution policy); $null if none.
+function Get-NativeCommand([string]$Name) {
+    $c = Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue |
+        Where-Object { $_.Source -match '\.(exe|cmd|bat)$' } | Select-Object -First 1
+    if ($c) { return $c.Source }
+    return $null
+}
+
+# The MY-Tracker folder a server process was started from, read from its command line; $null if it isn't one.
+function Get-FolderFromCommandLine([string]$CommandLine) {
+    if ($CommandLine -match '([A-Za-z]:\\[^"]*?)\\server\\src\\index\.ts') { return $Matches[1] }
+    return $null
+}
+
+# MY-Tracker servers running now, as { Id, Folder }.
+function Get-RunningServers {
+    Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue | ForEach-Object {
+        $f = Get-FolderFromCommandLine $_.CommandLine
+        if ($f) { [pscustomobject]@{ Id = $_.ProcessId; Folder = $f } }
+    }
+}
+
+# npm ci in $Dir\server. Throws, without running npm anywhere else, if that folder is missing.
+function Install-ServerDeps([string]$Dir) {
+    $npm = Get-NativeCommand 'npm'
+    if (-not $npm) { throw 'npm was not found. Reinstall Node from https://nodejs.org and run the command again.' }
+    Push-Location -LiteralPath (Join-Path $Dir 'server') -ErrorAction Stop
+    try {
+        & $npm ci --no-audit --no-fund
+        if ($LASTEXITCODE -ne 0) { throw 'npm could not install the server (see the messages above).' }
+    } finally { Pop-Location }
 }
 
 # Pick up programs winget just installed, without opening a new window.
@@ -93,8 +137,8 @@ function Install-Tool([string]$Name, [string]$WingetId, [string]$Link, [scriptbl
     Write-Host "  $Name installed"
 }
 
-function Wait-Health {
-    for ($i = 0; $i -lt 3; $i++) {
+function Wait-Health([int]$Tries = 10) {
+    for ($i = 0; $i -lt $Tries; $i++) {
         try { if ((Invoke-RestMethod -Uri $HealthUrl -TimeoutSec 3).ok) { return $true } } catch {}
         Start-Sleep -Seconds 2
     }
@@ -104,11 +148,22 @@ function Wait-Health {
 function Install-MyTracker {
     if ($env:OS -ne 'Windows_NT') { throw 'This installer is for Windows. On other systems follow the README by hand.' }
     $launcher = Get-LauncherPath
+    # An install already on this computer: the folder the login launcher starts, else a running server's folder.
     $existing = if (Test-Path -LiteralPath $launcher) { Get-InstallFromLauncher (Get-Content -Raw -LiteralPath $launcher) } else { $null }
+    if (-not $existing) { $existing = @(Get-RunningServers | Select-Object -ExpandProperty Folder)[0] }
     if ($existing -and -not (Test-Path -LiteralPath (Join-Path $existing 'server\src\index.ts'))) { $existing = $null }
+    $updated = $false
     $dir = Get-InstallDir $existing
     $repo = Get-RepoUrl
-    if ($existing -and $dir -eq $existing) { Write-Host "MY-Tracker is already installed in $dir; updating it." }
+    $isExisting = $existing -and (Test-SameFolder $dir $existing)
+    if ($isExisting) { Write-Host "MY-Tracker is already installed in $dir; updating it." }
+    elseif ($existing) {
+        Write-Host "MY-Tracker is already installed in $existing, and your saved jobs are there." -ForegroundColor Yellow
+        Write-Host "Installing into $dir makes a separate copy with no jobs, and your computer will start that copy at login."
+        if (-not (Confirm-Yes 'Install the separate copy anyway?')) {
+            throw "Nothing changed. To update the copy you have, run the command again without MYTRACKER_DIR."
+        }
+    }
 
     Write-Step '[1/5] Checking git and Node'
     Install-Tool 'git' 'Git.Git' 'https://git-scm.com/download/win' { Test-Git }
@@ -121,35 +176,44 @@ function Install-MyTracker {
             if ($LASTEXITCODE -ne 0) { throw "Could not download MY-Tracker from $repo." }
         }
         'clone' {
+            $before = git -C $dir rev-parse HEAD
             git -C $dir pull --ff-only
             if ($LASTEXITCODE -ne 0) { Write-Warning 'Could not update (local changes?). Going on with the code as it is.' }
+            $updated = $before -ne (git -C $dir rev-parse HEAD)
         }
         default {
-            throw "$dir already exists and isn't a MY-Tracker folder. Move it away, or choose another folder: " +
+            if ($isExisting) {
+                throw "$dir is your MY-Tracker install, but it isn't a clone of $repo, so it can't be updated " +
+                    'automatically. Update it by hand (git pull in that folder) and run the command again.'
+            }
+            throw "$dir already exists and isn't a MY-Tracker folder. Nothing was changed. Choose another folder: " +
                 "`$env:MYTRACKER_DIR = 'D:\MY-Tracker' and run the command again."
         }
     }
 
     Write-Step '[3/5] Installing the server'
-    Push-Location (Join-Path $dir 'server')
-    try {
-        npm ci --no-audit --no-fund
-        if ($LASTEXITCODE -ne 0) { throw 'npm could not install the server (see the messages above).' }
-    } finally { Pop-Location }
+    Install-ServerDeps $dir
 
     Write-Step '[4/5] Starting the server (now and at every login)'
-    powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dir 'scripts\install-startup.ps1')
-    if ($LASTEXITCODE -ne 0 -or -not (Wait-Health)) {
-        throw "The server didn't start. Look at $(Join-Path $dir 'data\server.log')."
+    # Restart a server running old code (just updated) or another copy (the person chose this one).
+    foreach ($s in @(Get-RunningServers)) {
+        if ($updated -or -not (Test-SameFolder $s.Folder $dir)) {
+            Write-Host '  Restarting the server so the new version runs'
+            Stop-Process -Id $s.Id -Force -ErrorAction SilentlyContinue
+        }
     }
+    powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dir 'scripts\install-startup.ps1')
+    # Its own one-shot health check can be too quick on a first start; judge by Wait-Health alone.
+    if (-not (Wait-Health)) { throw "The server didn't start. Look at $(Join-Path $dir 'data\server.log')." }
     Write-Host '  Server is running: http://127.0.0.1:4177/'
 
     Write-Step '[5/5] Connecting Claude'
-    if (Get-Command claude -ErrorAction SilentlyContinue) {
-        claude mcp get my-tracker *> $null
+    $claude = Get-NativeCommand 'claude'
+    if ($claude) {
+        & $claude mcp get my-tracker *> $null
         if ($LASTEXITCODE -eq 0) { Write-Host '  my-tracker is already connected' }
         else {
-            claude mcp add --transport http --scope user my-tracker $McpUrl
+            & $claude mcp add --transport http --scope user my-tracker $McpUrl
             if ($LASTEXITCODE -ne 0) { Write-Warning 'Could not connect my-tracker; the folder''s .mcp.json still connects it there.' }
         }
         if ($env:MYTRACKER_NO_LAUNCH -eq '1') {
@@ -157,7 +221,7 @@ function Install-MyTracker {
         } else {
             Write-Host "`nDone. Starting Claude on /setup: it asks for your CV and the countries you want." -ForegroundColor Green
             Set-Location $dir
-            claude '/setup'
+            & $claude '/setup'
         }
     } else {
         Write-Host "`nDone. Last step, in the Claude app:" -ForegroundColor Green

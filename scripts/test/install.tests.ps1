@@ -62,5 +62,39 @@ try {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }
 
+# Native commands: npm.ps1 / claude.ps1 are blocked by the default execution policy, so the script must call
+# the .cmd/.exe and never a bare `npm` or `claude`.
+$npm = Get-NativeCommand 'npm'
+Assert-Equal ([bool]($npm -match '\.(cmd|exe)$')) $true 'npm resolves to npm.cmd, not npm.ps1'
+powershell -NoProfile -ExecutionPolicy Restricted -Command "& '$npm' --version" *> $null
+Assert-Equal $LASTEXITCODE 0 'npm runs under the Restricted execution policy'
+$src = Get-Content -Raw (Join-Path $PSScriptRoot '..\install.ps1')
+Assert-Equal ([regex]::Matches($src, '(?m)^\s*(npm|claude)\s').Count) 0 'no bare npm or claude calls'
+Assert-Equal (Get-NativeCommand 'no-such-tool-xyz') $null 'missing command gives $null'
+
+# The folder a running server was started from, read from its command line.
+Assert-Equal (Get-FolderFromCommandLine '"C:\Program Files\nodejs\node.exe" "D:\work\MY-Tracker\server\src\index.ts"') 'D:\work\MY-Tracker' 'server folder from command line'
+Assert-Equal (Get-FolderFromCommandLine 'node C:\apps\other\index.js') $null 'other node process'
+
+Assert-Equal (Test-SameFolder 'D:\work\MY-Tracker\' 'd:\WORK\my-tracker') $true 'same folder, other case and trailing slash'
+Assert-Equal (Test-SameFolder 'D:\a' 'D:\b') $false 'different folders'
+
+# A clone over SSH is still this repo.
+$tmp2 = Join-Path ([IO.Path]::GetTempPath()) ("mt-test-" + [guid]::NewGuid().ToString('N'))
+try {
+    git init -q $tmp2
+    git -C $tmp2 remote add origin 'git@github.com:mahmoudsamy7729/job-application-tracker.git'
+    Assert-Equal (Get-FolderState $tmp2 $repo) 'clone' 'SSH clone of this repo'
+
+    # Install-ServerDeps must stop, not run npm somewhere else, when server\ is missing.
+    $here = (Get-Location).Path
+    $threw = $false
+    try { Install-ServerDeps $tmp2 } catch { $threw = $true }
+    Assert-Equal $threw $true 'Install-ServerDeps stops when server\ is missing'
+    Assert-Equal (Get-Location).Path $here 'and stays in the same folder'
+} finally {
+    Remove-Item -Recurse -Force $tmp2 -ErrorAction SilentlyContinue
+}
+
 if ($script:failures) { Write-Host "$script:failures failed" -ForegroundColor Red; exit 1 }
 Write-Host 'all passed'
