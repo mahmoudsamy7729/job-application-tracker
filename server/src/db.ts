@@ -14,7 +14,8 @@ CREATE TABLE IF NOT EXISTS jobs (
   status      TEXT NOT NULL,
   created_at  TEXT NOT NULL,
   applied_at  TEXT,
-  updated_at  TEXT NOT NULL
+  updated_at  TEXT NOT NULL,
+  rating      TEXT
 );
 CREATE TABLE IF NOT EXISTS events (
   id     INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -39,5 +40,8 @@ export function openDb(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
   db.exec('PRAGMA foreign_keys = ON;');
   db.exec(SCHEMA);
+  // Databases made before ratings existed lack the column.
+  const cols = db.prepare('PRAGMA table_info(jobs)').all() as { name: string }[];
+  if (!cols.some((c) => c.name === 'rating')) db.exec('ALTER TABLE jobs ADD COLUMN rating TEXT');
   return db;
 }

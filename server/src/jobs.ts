@@ -30,7 +30,20 @@ export type Job = {
   lastActivityAt: string;
   /** the most recent timeline event, or null when there is none */
   lastEvent: { at: string; type: EventType; text: string } | null;
+  /** Claude's match rating against the CV, or null when not rated yet */
+  rating: Rating | null;
 };
+
+export const DECISIONS = ['apply', 'tailor', 'skip'] as const;
+/** apply = apply with the CV as it is; tailor = tailor the CV first, then apply; skip = not worth applying */
+export type Decision = (typeof DECISIONS)[number];
+export type Rating = {
+  score: number; decision: Decision; summary: string; strengths: string[]; gaps: string[];
+  /** what to change in the CV for this job; required when decision is 'tailor' */
+  cvTips: string;
+  ratedAt: string;
+};
+export type RatingInput = Omit<Rating, 'ratedAt' | 'cvTips'> & { cvTips?: string };
 
 export type EventType = 'status_change' | 'note' | 'email' | 'cv';
 export type JobEvent = { id: number; jobId: number; at: string; type: EventType; text: string };
@@ -114,6 +127,48 @@ function readProfile(stored: unknown): Profile {
   return p;
 }
 
+const RATING_LIMITS = { summary: 300, item: 200, items: 6, cvTips: 600 } as const;
+
+/** Validate and trim a rating; throws ValidationError. */
+function parseRating(input: unknown): Omit<Rating, 'ratedAt'> {
+  if (!input || typeof input !== 'object') throw new ValidationError('rating must be an object');
+  const r = input as Record<string, unknown>;
+  const score = r.score;
+  if (!Number.isInteger(score) || (score as number) < 0 || (score as number) > 100) {
+    throw new ValidationError('score must be a whole number from 0 to 100');
+  }
+  if (!DECISIONS.includes(r.decision as Decision)) throw new ValidationError(`decision must be one of ${DECISIONS.join(', ')}`);
+  const summary = typeof r.summary === 'string' ? r.summary.trim() : '';
+  if (!summary || summary.length > RATING_LIMITS.summary) {
+    throw new ValidationError(`summary is required, ${RATING_LIMITS.summary} characters or fewer`);
+  }
+  const list = (key: 'strengths' | 'gaps') => {
+    const l = r[key] === undefined ? [] : cleanList(r[key]);
+    if (!l) throw new ValidationError(`${key} must be a list of text`);
+    if (l.length > RATING_LIMITS.items || l.some((v) => v.length > RATING_LIMITS.item)) {
+      throw new ValidationError(`${key} can have at most ${RATING_LIMITS.items} items of ${RATING_LIMITS.item} characters`);
+    }
+    return l;
+  };
+  if (r.cvTips !== undefined && typeof r.cvTips !== 'string') throw new ValidationError('cvTips must be text');
+  const cvTips = ((r.cvTips as string | undefined) ?? '').trim();
+  if (cvTips.length > RATING_LIMITS.cvTips) throw new ValidationError(`cvTips must be ${RATING_LIMITS.cvTips} characters or fewer`);
+  if (r.decision === 'tailor' && !cvTips) throw new ValidationError('cvTips is required when the decision is tailor');
+  return { score: score as number, decision: r.decision as Decision, summary, strengths: list('strengths'), gaps: list('gaps'), cvTips };
+}
+
+/** Read a stored rating; null when it is missing or malformed. */
+function readRating(stored: string | null): Rating | null {
+  if (!stored) return null;
+  try {
+    const r = JSON.parse(stored) as Record<string, unknown>;
+    if (typeof r?.ratedAt !== 'string') return null;
+    return { ...parseRating(r), ratedAt: r.ratedAt };
+  } catch {
+    return null;
+  }
+}
+
 export type JobsRepo = {
   upsert(input: JobInput): { job: Job; created: boolean };
   list(filter?: JobFilter): Job[];
@@ -122,6 +177,8 @@ export type JobsRepo = {
   findByUrl(url: string): Job | undefined;
   updateStatus(id: number, status: Status, note?: string): Job;
   addEvent(id: number, type: EventType, text: string): JobEvent;
+  /** Store Claude's rating, replacing any earlier one; status and updatedAt stay. Throws NotFoundError / ValidationError. */
+  setRating(id: number, input: RatingInput): Job;
   getBaseCv(): string | null;
   setBaseCv(markdown: string): void;
   /** Codes of the countries the job search targets (see countries.ts), in list order. */
@@ -152,6 +209,7 @@ export type JobsRepo = {
 type JobRow = {
   id: number; title: string; company: string; url: string; description: string; source: string | null;
   location: string | null; status: Status; created_at: string; applied_at: string | null; updated_at: string;
+  rating: string | null;
   last_event_at: string | null; last_event_type: EventType | null; last_event_text: string | null;
 };
 type EventRow = { id: number; job_id: number; at: string; type: EventType; text: string };
@@ -198,6 +256,7 @@ export function createJobsRepo(db: DatabaseSync, clock: () => Date = () => new D
       lastEvent: row.last_event_at
         ? { at: row.last_event_at, type: row.last_event_type!, text: row.last_event_text! }
         : null,
+      rating: readRating(row.rating),
     };
   }
 
@@ -341,6 +400,13 @@ export function createJobsRepo(db: DatabaseSync, clock: () => Date = () => new D
     addEvent(id, type, text) {
       mustGet(id);
       return insertEvent(id, type, text, nowIso());
+    },
+
+    setRating(id, input) {
+      mustGet(id);
+      const rating: Rating = { ...parseRating(input), ratedAt: nowIso() };
+      db.prepare('UPDATE jobs SET rating = ? WHERE id = ?').run(JSON.stringify(rating), id);
+      return mustGet(id);
     },
 
     getProfile() {
