@@ -213,11 +213,15 @@ the same fit rules apply. Use it only for these target countries:
 | Switzerland (CH) | `https://www.arbeitnow.ch/` |
 
 1. **Search.** Open (first time) or navigate the tab to the country's site, then run the **Arbeitnow cards**
-   snippet once per keyword, with `search` = the keyword, `visa` = the country's `needsVisa`, and `datePosted`
-   as in Inputs. It asks the site's own search (the one its search box uses), newest first, and returns up to
-   35 cards (url, title, company, location, posted, remote). If `next` is true and page 1 gave fewer than 3
-   possible fits, run it again with `page = 2`; at most 3 pages per country × keyword. The search matches
-   loosely (a recruiter job can match "AI Engineer"), so the shortlist matters.
+   snippet with `visa` = the country's `needsVisa` and `datePosted` as in Inputs. It asks the site's own search
+   (the one its search box uses), newest first, and returns up to 35 cards per page (url, title, company,
+   location, posted, remote).
+   - **Visa filter on:** leave `search` empty and read every page (`page = 1, 2, 3` while `next` is true). The
+     filter leaves few jobs (about 70 a week in Germany), and the site's word search is unreliable: on
+     2026-12-14 "LLM Engineer" returned exactly the same jobs as "AI Engineer", and "Full Stack Engineer" none.
+   - **Visa filter off:** many more jobs, so search with one or two short words per title instead of the whole
+     title (`Python`, `Backend`, `AI`), at most 3 pages each.
+   The shortlist below does the real matching on titles.
 2. **Shortlist from the cards** with the same rules as LinkedIn step 4, plus: drop cards whose location is
    outside the country unless `remote` is true, and drop jobs already tracked (by `url`, or by company and title
    as in step 1).
@@ -233,7 +237,7 @@ Arbeitnow cards (one search page; set `search`, `visa`, `datePosted`, `page`; ru
 
 ```js
 await (async () => {
-  const search = 'AI Engineer', visa = true, datePosted = '7d', page = 1;
+  const search = '', visa = true, datePosted = '7d', page = 1;
   const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
   const res = await fetch('/api/jobs?' + new URLSearchParams({ page, search, sort_by: 'newest', date_posted: datePosted, category: '',
     tags: visa ? JSON.stringify(['visa sponsorship']) : '', locale: 'en' }), { headers: { 'Content-Type': 'application/json' } }).catch(() => null);
@@ -242,8 +246,11 @@ await (async () => {
   const doc = new DOMParser().parseFromString(j.data || '', 'text/html');
   const cards = [...doc.querySelectorAll('li[data-slug]')].map((li) => {
     const a = li.querySelector('h3 a');
+    // A card without a logo starts with the company's initials, so find the company by its own link.
+    const company = clean(li.querySelector('a[title^="Jobs from"]')?.getAttribute('title')?.replace(/^Jobs from /, ''));
     const lines = li.textContent.split('\n').map(clean).filter(Boolean);
-    return { url: a?.href.split(/[?#]/)[0] ?? '', title: clean(a?.getAttribute('title')), company: lines[1] ?? '', location: lines[2] ?? '',
+    const at = lines.indexOf(company);
+    return { url: a?.href.split(/[?#]/)[0] ?? '', title: clean(a?.getAttribute('title')), company, location: at >= 0 ? lines[at + 1] ?? '' : '',
       posted: li.querySelector('time')?.getAttribute('datetime')?.slice(0, 10) ?? '', remote: /\bremote\b/i.test(li.textContent) };
   }).filter((c) => c.url && c.title);
   return { total: j.total ?? cards.length, page: j.current_page ?? page, next: !!j.next_page_url, cards };
@@ -480,7 +487,8 @@ browser's page-text tool instead, and tell the user the snippets need updating.
   user; do not retry.
 - Google Careers: at most 2 results pages per country × keyword and about 10 jobs read per country; the job
   snippet already pauses 1.5–3 seconds between jobs.
-- Arbeitnow: at most 3 search pages per country × keyword and about 15 jobs read per country. Relocate.me:
+- Arbeitnow: at most 3 search pages per country (visa filter on) or per country × word (off), and about 15
+  jobs read per country. Relocate.me:
   every free job in the target countries is fine (there are few). The Site job snippet pauses 1.5–3 seconds
   between jobs; wait a few seconds between snippet calls. Arbeitnow asks people not to hammer it.
 - Close the tab when you're done.
