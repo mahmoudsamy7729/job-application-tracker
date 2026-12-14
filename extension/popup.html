@@ -20,10 +20,19 @@
 
     <button id="save" type="submit" disabled>Save</button>
     <p id="status" role="status"></p>
-    <p id="pending" class="muted"></p>
   </form>
+
+  <section id="picker" hidden>
+    <h1>Save jobs from this page</h1>
+    <label class="all"><input type="checkbox" id="all"> Select all</label>
+    <ul id="jobs"></ul>
+    <button id="save-many" type="button" disabled>Save selected</button>
+    <p id="many-status" role="status"></p>
+  </section>
+  <p id="pending" class="muted"></p>
   <script src="queue.js"></script>
   <script src="common.js"></script>
+  <script src="extract.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

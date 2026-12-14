@@ -1,13 +1,13 @@
 ---
 name: job-search
-description: Find recent jobs on LinkedIn that fit the user's CV and job-search profile in their target countries and save them to MY-Tracker as "saved" (apply later). Use when the user says "find me jobs", "search for jobs", "look for new jobs", "/job-search", asks for jobs in a country ("any AI jobs in Germany this week?"), or says "set up my job search" (then only fill the profile from the CV; see Setup only).
+description: Find recent jobs on LinkedIn and Google Careers that fit the user's CV and job-search profile in their target countries and save them to MY-Tracker as "saved" (apply later). Use when the user says "find me jobs", "search for jobs", "look for new jobs", "/job-search", asks for jobs in a country ("any AI jobs in Germany this week?"), or says "set up my job search" (then only fill the profile from the CV; see Setup only).
 ---
 
 # Job search
 
-Find recent LinkedIn jobs that fit the user's CV, save the good ones in MY-Tracker as **saved**, and report
-what you kept and what you skipped, with reasons. You only **read** LinkedIn: never apply, message, follow,
-connect, or change anything on the user's account.
+Find recent jobs on LinkedIn and on Google Careers (google.com/about/careers) that fit the user's CV, save the
+good ones in MY-Tracker as **saved**, and report what you kept and what you skipped, with reasons. You only
+**read** both sites: never apply, message, follow, connect, bookmark, or change anything on the user's accounts.
 
 ## What you need
 
@@ -17,15 +17,17 @@ connect, or change anything on the user's account.
 - A browser where the user is **signed in to LinkedIn**: Claude in Chrome (the user's Brave/Chrome). You read
   LinkedIn's normal job search the way the user would, in their session, so go slowly (see Pace and limits).
   If no browser tool is connected, say so and stop. Never sign in for the user or type their password.
+  Google Careers is public and needs no sign-in.
 
 ## Inputs (the request may override any of these for this run only)
 
 | Input | Default |
 |---|---|
+| Sources | LinkedIn, then Google Careers. "Only Google" / "only LinkedIn" in the request picks one |
 | Countries | `get_search_settings` `countries` (chosen in the dashboard: http://127.0.0.1:4177/#/settings) |
 | Job titles (keywords) | `get_search_settings` `profile.titles` |
-| Posted within | past week (`f_TPR=r604800`); "today" = `r86400`, "this month" = `r2592000` |
-| Jobs to save | about 5 per country |
+| Posted within | LinkedIn: past week (`f_TPR=r604800`); "today" = `r86400`, "this month" = `r2592000`. Google Careers shows no dates: read its newest first |
+| Jobs to save | about 5 per country from LinkedIn, plus whatever fits on Google Careers (it has far fewer jobs per country) |
 
 If the user names countries in the request ("Germany only this time"), use those for this run and do not
 change the saved settings. Their geoIds are in `get_search_settings`' `available` list; a country not in that
@@ -81,9 +83,114 @@ country in Settings → Target countries, or tell you. Don't open LinkedIn.
    `descriptionParts` joined with no separator (`parts.join('')`), copied exactly: don't summarise it,
    because tailored CVs are written from it. Then `add_note` on the returned job id:
    `Why it fits: <2–3 short points tying the job to the CV>. Watch out: <gap, e.g. asks 5 years, you have 3>.`
-7. **Report** to the user (in their language) as two short tables: **Saved** (company, title, place, why) and
-   **Skipped** (company, title, reason), plus one line per country with how many you looked at. End with the
-   dashboard link http://127.0.0.1:4177/.
+7. **Google Careers.** Close the LinkedIn tab, then search Google Careers for each country × keyword as in
+   **Google Careers** below (skip it if the user asked for LinkedIn only; skip steps 2–6 if they asked for
+   Google only).
+8. **Report** to the user (in their language) as two short tables: **Saved** (source, company, title, place,
+   why) and **Skipped** (source, company, title, reason), plus one line per country and source with how many
+   you looked at. End with the dashboard link http://127.0.0.1:4177/.
+
+## Google Careers
+
+Google's own jobs (Google, YouTube, Google Cloud, DeepMind…). One tab; the same fit rules apply.
+
+1. **Search.** Open (first time) or navigate the tab to
+   `https://www.google.com/about/careers/applications/jobs/results?q=<keyword, URL-encoded>&location=<country name>&sort_by=date`
+   (the country's English name as `available` gives it, e.g. `location=Netherlands`; no quotes around the
+   keyword: Google matches loosely, and quoted titles often find nothing). Run the **Google cards** snippet: up
+   to 20 cards (id, path, title, company, locations, level). If `next` is true and page 1 gave fewer than 3
+   possible fits, read page 2 (same URL plus `&page=2`). `0 jobs matched` is a normal answer for small
+   countries: move on.
+2. **Shortlist from the cards** with the same rules as LinkedIn step 4, plus: drop `Director` always, and
+   `Advanced` when `yearsExperience` is under 5 (Google's Advanced roles ask 5–8+ years); drop cards whose
+   locations don't include the target country (a "+N more" may hide it: keep those); drop jobs already tracked
+   (the snippet's `url` is the tracked URL).
+3. **Read each shortlisted job** with the **Google job** snippet (set `paths` to the cards' `path`, at most 3
+   per call). It reads the job's own page in the background, so the tab doesn't move. Google puts the years
+   under "Minimum qualifications": judge experience from there.
+4. **Save each fit** with `save_job`:
+   `{ title, company, url, description, location, source: "google" }` with `url` exactly as the snippet
+   returns it (the MY-Tracker extension saves the same URL, so a job saved both ways is recognised),
+   `description` = `descriptionParts.join('')`, and `location` = the one place in the target country from
+   `locations` (e.g. `Dublin, Ireland`, not the whole list). Then `add_note` as in step 6.
+
+Google cards (all cards on the current results page):
+
+```js
+await (async () => {
+  const sel = 'a[href*="jobs/results/"][aria-label^="Learn more about"]';
+  for (let t = 0; t < 20 && !document.querySelector(sel); t++) { if (/\b0 jobs matched/.test(document.body.innerText)) break; await new Promise((r) => setTimeout(r, 500)); }
+  const icon = (root, name) => { const i = [...root.querySelectorAll('i')].find((e) => e.textContent.trim() === name); return i ? i.parentElement.textContent.replace(name, '').replace(/\s+/g, ' ').replace(/\s+;/g, ';').trim() : ''; };
+  const cards = new Map();
+  for (const a of document.querySelectorAll(sel)) {
+    const path = new URL(a.getAttribute('href'), document.baseURI).pathname.split('/').pop();
+    const id = path.match(/^\d+/)?.[0];
+    const li = a.closest('li');
+    if (!id || !li || cards.has(id)) continue;
+    cards.set(id, { id, path, url: `https://www.google.com/about/careers/applications/jobs/results/${path}`,
+      title: li.querySelector('h3')?.textContent.trim() ?? '', company: icon(li, 'corporate_fare'),
+      locations: icon(li, 'place'), level: icon(li, 'bar_chart').split(' ')[0] });
+  }
+  return { matched: document.body.innerText.match(/[\d,]+ jobs? matched/)?.[0] ?? '', next: !!document.querySelector('a[aria-label="Go to next page"]'), cards: [...cards.values()] };
+})();
+```
+
+Google job (up to 3 jobs; set `paths`; runs on any Google Careers page):
+
+```js
+await (async () => {
+  const paths = ['72655815659397830-software-engineer-iii-global-network-edge'];
+  const base = 'https://www.google.com/about/careers/applications/jobs/results/';
+  // Google Careers lets page scripts parse HTML only through a Trusted Types policy.
+  window.__myTrackerHtml ??= trustedTypes.createPolicy('my-tracker-' + Date.now(), { createHTML: (s) => s });
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
+  const icon = (root, name) => { const i = [...root.querySelectorAll('i')].find((e) => e.textContent.trim() === name); return i ? clean(i.parentElement.textContent.replace(name, '')).replace(/\s+;/g, ';') : ''; };
+  const toText = (root) => {
+    let out = '';
+    const walk = (n) => {
+      if (n.nodeType === 3) { out += n.nodeValue; return; }
+      if (n.nodeType !== 1 || /^(SCRIPT|STYLE)$/.test(n.nodeName)) return;
+      const block = /^(P|DIV|LI|UL|OL|BR|H[1-6]|SECTION|TABLE|TR)$/.test(n.nodeName);
+      if (block) out += '\n';
+      if (n.nodeName === 'LI') out += '• ';
+      n.childNodes.forEach(walk);
+      if (block) out += '\n';
+    };
+    walk(root);
+    return out.split('\n').map((l) => l.replace(/[ \t\u00a0]+/g, ' ').trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  };
+  const out = [];
+  for (const path of paths) {
+    let res;
+    for (let t = 0; t < 2 && !res; t++) res = await fetch(base + path).catch(() => sleep(3000)); // one retry on a network error
+    if (!res || !res.ok) { out.push({ path, missing: res ? `HTTP ${res.status}` : 'network error' }); continue; }
+    const doc = new DOMParser().parseFromString(window.__myTrackerHtml.createHTML(await res.text()), 'text/html');
+    // The open job is the block holding both an h2 (its title) and its "Minimum qualifications" / "About the job" headings.
+    const heading = [...doc.querySelectorAll('h3')].find((h) => /^(Minimum qualifications|About the job)/.test(clean(h.textContent)));
+    let pane = heading;
+    while (pane && !pane.querySelector('h2')) pane = pane.parentElement;
+    if (!pane) { out.push({ path, missing: 'no job on this page' }); continue; }
+    const all = toText(pane);
+    const start = all.search(/Minimum qualifications|Preferred qualifications|About the job/);
+    const end = all.indexOf('Information collected and processed');
+    const description = all.slice(Math.max(start, 0), end < 0 ? undefined : end).trim();
+    out.push({
+      path, url: base + path,
+      title: clean(pane.querySelector('h2').textContent), company: icon(pane, 'corporate_fare') || 'Google',
+      locations: icon(pane, 'place'), level: icon(pane, 'bar_chart').split(' ')[0],
+      // The browser tool cuts any string longer than ~1500 characters, so the text comes back in parts.
+      descriptionParts: description.match(/[\s\S]{1,1000}/g) ?? [],
+    });
+    await sleep(1500 + Math.random() * 1500);
+  }
+  return out;
+})();
+```
+
+Never save a Google job that came back `missing` or with empty `descriptionParts`. If `trustedTypes.createPolicy`
+throws, or the cards snippet finds nothing on a page that shows jobs, Google changed its page: skip Google
+Careers for this run and tell the user the snippets need updating.
 
 ## Fit rules
 
@@ -111,7 +218,8 @@ support", or a recognised sponsor (e.g. "kennismigrant" in the Netherlands).
 
 ## Snippets
 
-Run these with the browser's JavaScript tool in the LinkedIn tab, on a search results page. Each call stays
+Run these with the browser's JavaScript tool in the LinkedIn tab, on a search results page (Google Careers has
+its own snippets above). Each call stays
 well under the tool's ~45-second limit. Don't return URLs with query strings from page scripts: the tool
 blanks them out; use job ids.
 
@@ -212,4 +320,6 @@ browser's page-text tool instead, and tell the user the snippets need updating.
   per run. These limits keep the run close to how a person browses; don't raise them on your own.
 - Stop at once on `blocked`, a login wall, checkpoint, captcha, or an "unusual activity" message and tell the
   user; do not retry.
+- Google Careers: at most 2 results pages per country × keyword and about 10 jobs read per country; the job
+  snippet already pauses 1.5–3 seconds between jobs.
 - Close the tab when you're done.

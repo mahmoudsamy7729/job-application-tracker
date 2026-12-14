@@ -118,3 +118,67 @@ test('long descriptions are trimmed to 20000 characters', () => {
   const job = page(`<div id="job-details">${'a'.repeat(30000)}</div>`, 'https://www.linkedin.com/jobs/view/1/');
   assert.equal(job.description.length, 20000);
 });
+
+// Google Careers: no JSON-LD, Material icon names as text ("corporate_fare", "place") mark company and location.
+const GOOGLE = 'https://www.google.com/about/careers/applications/';
+const googleHeader = (title) => `
+  <div><h2>${title}</h2>
+    <button aria-label="Share ${title}"><i>share</i></button>
+    <div><span><i>corporate_fare</i><span>YouTube</span></span>
+      <span><i>place</i><span>San Bruno, CA, USA</span><span>; Mountain View, CA, USA</span></span>
+      <button><i>bar_chart</i><span>Mid</span></button></div></div>`;
+const googleJobPage = (title) => `<html><head><base href="${GOOGLE}">
+  <title>${title} — Google Careers</title><meta property="og:title" content="${title}"></head><body>
+  <h1>job details</h1>
+  <ul><li><h3>Some other job</h3><span><i>place</i><span>London, UK</span></span></li></ul>
+  <div>${googleHeader(title)}
+    <div><a href="https://example.com/apply">Apply</a></div>
+    <div><i>info_outline</i> Note: By applying you can share a preferred location.
+      <h3>Minimum qualifications:</h3><ul><li>Bachelor's degree.</li><li>5 years of SQL.</li></ul>
+      <h3>Preferred qualifications:</h3><ul><li>Master's degree.</li></ul></div>
+    <div><h3>About the job</h3><p>Fast-paced team.</p></div>
+    <div><h3>Responsibilities</h3><ul><li>Analyse trends.</li></ul></div>
+    <div><p>Information collected and processed as part of your Google Careers profile is private.</p></div>
+  </div></body></html>`;
+
+test('Google Careers job page', () => {
+  const job = page(googleJobPage('Senior Analyst, YouTube'),
+    `${GOOGLE}jobs/results/127551845663941318-senior-analyst-youtube?q=analyst&location=Berlin`);
+  assert.equal(job.title, 'Senior Analyst, YouTube');
+  assert.equal(job.company, 'YouTube');
+  assert.equal(job.location, 'San Bruno, CA, USA; Mountain View, CA, USA');
+  assert.equal(job.source, 'google');
+  assert.equal(job.url, `${GOOGLE}jobs/results/127551845663941318-senior-analyst-youtube`, 'search filters are dropped');
+  assert.match(job.description, /^Minimum qualifications:/);
+  assert.match(job.description, /• 5 years of SQL\./);
+  assert.match(job.description, /About the job\n+Fast-paced team\./);
+  assert.match(job.description, /Analyse trends\.$/);
+  assert.doesNotMatch(job.description, /Note: By applying|Information collected|share/);
+});
+
+const { listJobs } = require('../extract.js');
+function list(html, href) {
+  const dom = new JSDOM(html, { url: href });
+  return listJobs(dom.window.document, dom.window.location);
+}
+const googleCard = (id, title, company, place) => `<li><div><h3>${title}</h3>
+  <span><i>corporate_fare</i><span>${company}</span></span><span><i>place</i><span>${place}</span></span>
+  <a href="jobs/results/${id}-${title.toLowerCase().replace(/\W+/g, '-')}?q=x" aria-label="Learn more about ${title}"></a></div></li>`;
+
+test('Google Careers results page lists every job card', () => {
+  const html = `<html><head><base href="${GOOGLE}"></head><body><ul>
+    ${googleCard('111', 'Data Analyst', 'Google', 'Dublin, Ireland')}
+    ${googleCard('222', 'SRE Manager', 'Google Cloud', 'Zürich, Switzerland')}
+    ${googleCard('111', 'Data Analyst', 'Google', 'Dublin, Ireland')}
+  </ul><a href="jobs/results?page=2" aria-label="Go to next page">next</a></body></html>`;
+  const jobs = list(html, `${GOOGLE}jobs/results?q=analyst`);
+  assert.deepEqual(jobs, [
+    { title: 'Data Analyst', company: 'Google', location: 'Dublin, Ireland', url: `${GOOGLE}jobs/results/111-data-analyst`, source: 'google' },
+    { title: 'SRE Manager', company: 'Google Cloud', location: 'Zürich, Switzerland', url: `${GOOGLE}jobs/results/222-sre-manager`, source: 'google' },
+  ]);
+});
+
+test('no job list on a single Google job page or on other sites', () => {
+  assert.deepEqual(list(googleJobPage('X'), `${GOOGLE}jobs/results/1-x`), []);
+  assert.deepEqual(list(googleCard('1', 'X', 'Y', 'Z'), 'https://example.com/jobs/results'), []);
+});
