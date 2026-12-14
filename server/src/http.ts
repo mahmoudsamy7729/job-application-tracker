@@ -203,17 +203,18 @@ export function createApp(deps: AppDeps): express.Express {
     });
   });
 
-  // Search settings: which countries the job-search skill looks in.
+  // Search settings: which countries the job-search skill looks in, and whether the user needs a visa in each.
   const settingsBody = () => {
     const selected = new Set(deps.repo.getTargetCountries());
-    return { countries: COUNTRIES.map((c) => ({ ...c, selected: selected.has(c.code) })) };
+    const visa = deps.repo.getVisaNeeds();
+    return { countries: COUNTRIES.map((c) => ({ ...c, selected: selected.has(c.code), needsVisa: visa[c.code] ?? true })) };
   };
   app.get('/api/settings', (_req, res) => {
     res.json(settingsBody());
   });
   app.put('/api/settings', (req, res) => {
     try {
-      deps.repo.setTargetCountries(req.body?.countries);
+      deps.repo.setTargetCountries(req.body?.countries, req.body?.needsVisa);
     } catch (e) {
       if (e instanceof ValidationError) {
         res.status(400).json({ error: e.message });
