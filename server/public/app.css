@@ -226,6 +226,7 @@ textarea { width: 100%; min-height: 76px; resize: vertical; background: var(--bg
 .profile-fields { display: flex; flex-direction: column; gap: 16px; }
 .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; border: 0; margin: 0; padding: 0; }
 .field > label, .field > legend { font-weight: 600; padding: 0; }
+.field select { max-width: 420px; }
 .field input[type="text"], .field input[type="number"] { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-surface); max-width: 420px; }
 .field-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }

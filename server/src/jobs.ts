@@ -62,6 +62,57 @@ export type Profile = {
   filledBy: 'claude' | 'user' | null;
   filledAt: string | null;
 };
+/** How much one job-search run reads and keeps; the user sets these in Settings. */
+export type SearchLimits = {
+  savePerCountry: number;
+  openPerCountry: number;
+  openPerRun: number;
+  pagesPerTitle: number;
+  postedWithin: PostedWithin;
+};
+export const POSTED_WITHIN = ['day', 'week', 'month'] as const;
+export type PostedWithin = (typeof POSTED_WITHIN)[number];
+export const DEFAULT_SEARCH_LIMITS: SearchLimits = { savePerCountry: 10, openPerCountry: 25, openPerRun: 80, pagesPerTitle: 2, postedWithin: 'week' };
+/** Allowed range of each number. The top ends keep a run close to how a person browses LinkedIn. */
+export const SEARCH_LIMIT_RANGES = {
+  savePerCountry: { min: 1, max: 30 },
+  openPerCountry: { min: 1, max: 50 },
+  openPerRun: { min: 1, max: 150 },
+  pagesPerTitle: { min: 1, max: 4 },
+} as const;
+type NumericLimit = keyof typeof SEARCH_LIMIT_RANGES;
+const isLimitValue = (key: NumericLimit, v: unknown): v is number =>
+  Number.isInteger(v) && (v as number) >= SEARCH_LIMIT_RANGES[key].min && (v as number) <= SEARCH_LIMIT_RANGES[key].max;
+
+/** Validate a search-limits patch; throws ValidationError. Unknown keys are ignored. */
+function parseSearchLimitsPatch(patch: unknown): Partial<SearchLimits> {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new ValidationError('limits must be an object');
+  const p = patch as Record<string, unknown>;
+  const out: Partial<SearchLimits> = {};
+  for (const key of Object.keys(SEARCH_LIMIT_RANGES) as NumericLimit[]) {
+    if (p[key] === undefined) continue;
+    if (!isLimitValue(key, p[key])) {
+      const { min, max } = SEARCH_LIMIT_RANGES[key];
+      throw new ValidationError(`${key} must be a whole number from ${min} to ${max}`);
+    }
+    out[key] = p[key];
+  }
+  if (p.postedWithin !== undefined) {
+    if (!POSTED_WITHIN.includes(p.postedWithin as PostedWithin)) throw new ValidationError(`postedWithin must be one of: ${POSTED_WITHIN.join(', ')}`);
+    out.postedWithin = p.postedWithin as PostedWithin;
+  }
+  return out;
+}
+
+/** Read stored search limits field by field; a missing or malformed field gets its default. */
+function readSearchLimits(stored: unknown): SearchLimits {
+  const s = (stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {}) as Record<string, unknown>;
+  const out: SearchLimits = { ...DEFAULT_SEARCH_LIMITS };
+  for (const key of Object.keys(SEARCH_LIMIT_RANGES) as NumericLimit[]) if (isLimitValue(key, s[key])) out[key] = s[key];
+  if (POSTED_WITHIN.includes(s.postedWithin as PostedWithin)) out.postedWithin = s.postedWithin as PostedWithin;
+  return out;
+}
+
 export type Seen = { claude: string | null; extension: string | null; gmail: string | null; gmailConfirmed: boolean };
 export type SetupState = { setupDone: boolean; cvTextAt: string | null; cvPdfAt: string | null; seen: Seen };
 
@@ -198,6 +249,9 @@ export type JobsRepo = {
   setProfile(patch: unknown, by: 'claude' | 'user'): Profile;
   /** Clear what was inferred from the CV, so Claude fills it again (the visa answers stay with the countries). */
   clearInferredProfile(): Profile;
+  getSearchLimits(): SearchLimits;
+  /** Merge the given fields onto the search limits; throws ValidationError for a value out of range. */
+  setSearchLimits(patch: unknown): SearchLimits;
   getSetupState(): SetupState;
   setSetupDone(): void;
   /** Record that Claude, the extension or Gmail (through Claude) was used; written at most once a minute. */
@@ -424,6 +478,16 @@ export function createJobsRepo(db: DatabaseSync, clock: () => Date = () => new D
     clearInferredProfile() {
       const next: Profile = emptyProfile();
       writeSetting('profile', next);
+      return next;
+    },
+
+    getSearchLimits() {
+      return readSearchLimits(readSetting('search_limits'));
+    },
+
+    setSearchLimits(patch) {
+      const next = { ...readSearchLimits(readSetting('search_limits')), ...parseSearchLimitsPatch(patch) };
+      writeSetting('search_limits', next);
       return next;
     },
 

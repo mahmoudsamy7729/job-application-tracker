@@ -225,7 +225,10 @@ export function createApp(deps: AppDeps): express.Express {
   const settingsBody = () => {
     const selected = new Set(deps.repo.getTargetCountries());
     const visa = deps.repo.getVisaNeeds();
-    return { countries: COUNTRIES.map((c) => ({ ...c, selected: selected.has(c.code), needsVisa: visa[c.code] ?? true })) };
+    return {
+      countries: COUNTRIES.map((c) => ({ ...c, selected: selected.has(c.code), needsVisa: visa[c.code] ?? true })),
+      limits: deps.repo.getSearchLimits(),
+    };
   };
   app.get('/api/settings', (_req, res) => {
     res.json(settingsBody());
@@ -233,6 +236,20 @@ export function createApp(deps: AppDeps): express.Express {
   app.put('/api/settings', (req, res) => {
     try {
       deps.repo.setTargetCountries(req.body?.countries, req.body?.needsVisa);
+    } catch (e) {
+      if (e instanceof ValidationError) {
+        res.status(400).json({ error: e.message });
+        return;
+      }
+      throw e;
+    }
+    res.json(settingsBody());
+  });
+
+  // How much one job-search run reads and keeps.
+  app.put('/api/settings/limits', (req, res) => {
+    try {
+      deps.repo.setSearchLimits(req.body);
     } catch (e) {
       if (e instanceof ValidationError) {
         res.status(400).json({ error: e.message });
