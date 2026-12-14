@@ -287,6 +287,31 @@ test('PUT /api/settings from another site is refused', () => withServer(async (b
   assert.deepEqual(repo.getTargetCountries(), []);
 }));
 
+test('GET /api/settings includes the search limits', () => withServer(async (base) => {
+  const { limits } = await (await fetch(`${base}/api/settings`)).json();
+  assert.deepEqual(limits, { savePerCountry: 10, openPerCountry: 25, openPerRun: 80, pagesPerTitle: 2, postedWithin: 'week' });
+}));
+
+test('PUT /api/settings/limits saves the search limits', () => withServer(async (base, repo) => {
+  const res = await fetch(`${base}/api/settings/limits`, {
+    method: 'PUT', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ savePerCountry: 20, postedWithin: 'day' }),
+  });
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).limits.savePerCountry, 20);
+  assert.equal(repo.getSearchLimits().postedWithin, 'day');
+}));
+
+test('PUT /api/settings/limits rejects bad input and other sites', () => withServer(async (base, repo) => {
+  const put = (body: unknown, origin = base) => fetch(`${base}/api/settings/limits`, {
+    method: 'PUT', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify(body),
+  });
+  const bad = await put({ openPerRun: 1000 });
+  assert.equal(bad.status, 400);
+  assert.equal(typeof (await bad.json()).error, 'string');
+  assert.equal((await put({ savePerCountry: 20 }, 'https://evil.example')).status, 403);
+  assert.equal(repo.getSearchLimits().savePerCountry, 10);
+}));
+
 const send = (base: string, method: string, path: string, body?: unknown, origin?: string) =>
   fetch(`${base}${path}`, {
     method,

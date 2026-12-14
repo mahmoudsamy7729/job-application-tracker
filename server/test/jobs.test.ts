@@ -460,3 +460,32 @@ test('openDb adds the rating column to an old database', () => {
   assert.equal(repo.list()[0]!.rating!.score, 82);
   db.close();
 });
+
+test('search limits start at the defaults', () => {
+  const { repo } = setup();
+  assert.deepEqual(repo.getSearchLimits(), { savePerCountry: 10, openPerCountry: 25, openPerRun: 80, pagesPerTitle: 2, postedWithin: 'week' });
+});
+
+test('setSearchLimits changes only the fields given', () => {
+  const { repo } = setup();
+  const next = repo.setSearchLimits({ savePerCountry: 15, postedWithin: 'month' });
+  assert.deepEqual(next, { savePerCountry: 15, openPerCountry: 25, openPerRun: 80, pagesPerTitle: 2, postedWithin: 'month' });
+  assert.deepEqual(repo.getSearchLimits(), next);
+});
+
+test('setSearchLimits rejects values out of range and changes nothing', () => {
+  const { repo } = setup();
+  for (const bad of [{ savePerCountry: 0 }, { savePerCountry: 2.5 }, { openPerCountry: 51 }, { openPerRun: 151 }, { pagesPerTitle: 5 },
+    { postedWithin: 'year' }, { savePerCountry: '10' }, null, [1]]) {
+    assert.throws(() => repo.setSearchLimits(bad), ValidationError, JSON.stringify(bad));
+  }
+  assert.deepEqual(repo.getSearchLimits().savePerCountry, 10);
+});
+
+test('a malformed stored search limit falls back to its default', () => {
+  const db = openDb(':memory:');
+  db.prepare("INSERT INTO settings (key, value) VALUES ('search_limits', ?)").run(JSON.stringify({ savePerCountry: 999, openPerRun: 60 }));
+  const repo = createJobsRepo(db);
+  assert.equal(repo.getSearchLimits().savePerCountry, 10);
+  assert.equal(repo.getSearchLimits().openPerRun, 60);
+});

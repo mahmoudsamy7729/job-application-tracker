@@ -3,11 +3,14 @@ import { z } from 'zod';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { type AppDeps, CV_PDF_NAME, setupStatus } from './http.ts';
-import { DECISIONS, type Job } from './jobs.ts';
+import { DECISIONS, type Job, type PostedWithin } from './jobs.ts';
 import { matchJobsForEmail } from './match.ts';
 import { CV_PDF_MAX, saveTailoredCv, storeBaseCvPdf } from './cv.ts';
 import { STATUSES } from './status.ts';
 import { COUNTRIES } from './countries.ts';
+
+/** LinkedIn's f_TPR value for each "posted within" choice. */
+const POSTED_WITHIN_PARAM: Record<PostedWithin, string> = { day: 'r86400', week: 'r604800', month: 'r2592000' };
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
 
@@ -109,7 +112,7 @@ export function createMcpServer({ repo, cvDir, dataDir }: AppDeps): McpServer {
   }));
 
   server.registerTool('get_search_settings', {
-    description: "Get the countries the user wants to find jobs in (chosen in the dashboard's Search settings), each with its LinkedIn geoId for search links like https://www.linkedin.com/jobs/search/?keywords=AI%20Engineer&geoId=<geoId>&f_TPR=r604800&sortBy=DD and needsVisa: whether the user needs visa sponsorship to work there (their answer in Settings; unanswered = yes, except the country they live in). `available` lists every supported country the same way, for when the user names other countries for one search.",
+    description: "Get the countries the user wants to find jobs in (chosen in the dashboard's Search settings), each with its LinkedIn geoId for search links like https://www.linkedin.com/jobs/search/?keywords=AI%20Engineer&geoId=<geoId>&f_TPR=r604800&sortBy=DD and needsVisa: whether the user needs visa sponsorship to work there (their answer in Settings; unanswered = yes, except the country they live in). `available` lists every supported country the same way, for when the user names other countries for one search. `limits` is how much one run reads and keeps (set by the user in Settings): savePerCountry (LinkedIn jobs to save per country), openPerCountry and openPerRun (jobs to open and read), pagesPerTitle (LinkedIn results pages per country × title, 25 jobs each), and postedWithin with postedWithinParam, the LinkedIn f_TPR value for search links.",
     inputSchema: {},
   }, guard(() => searchSettings()));
 
@@ -120,11 +123,13 @@ export function createMcpServer({ repo, cvDir, dataDir }: AppDeps): McpServer {
     const countries = COUNTRIES.filter((c) => selected.has(c.code)).map(withVisa);
     const available = COUNTRIES.map(withVisa);
     const profile = repo.getProfile();
+    const stored = repo.getSearchLimits();
+    const limits = { ...stored, postedWithinParam: POSTED_WITHIN_PARAM[stored.postedWithin] };
     const notes = [
       ...(countries.length ? [] : [PICK_COUNTRIES]),
       ...(profile.titles.length ? [] : [FILL_PROFILE]),
     ];
-    return notes.length ? { countries, available, profile, notes } : { countries, available, profile };
+    return notes.length ? { countries, available, profile, limits, notes } : { countries, available, profile, limits };
   };
 
   server.registerTool('set_visa_needs', {

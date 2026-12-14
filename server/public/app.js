@@ -371,6 +371,55 @@ function timelineCard(job) {
 // ---------- Search settings ----------
 
 /** @typedef {{ code: string, name: string, geoId: number, selected: boolean, needsVisa: boolean }} Country */
+/** @typedef {{ savePerCountry: number, openPerCountry: number, openPerRun: number, pagesPerTitle: number,
+ *   postedWithin: 'day'|'week'|'month' }} SearchLimits */
+
+/** The number fields of the search limits, with the same ranges the server allows. */
+const LIMIT_FIELDS = /** @type {const} */ ([
+  { key: 'savePerCountry', label: 'Jobs to save per country', min: 1, max: 30, help: 'LinkedIn jobs that fit, kept as Saved.' },
+  { key: 'openPerCountry', label: 'Jobs to open per country', min: 1, max: 50, help: 'Jobs Claude opens and reads to find those.' },
+  { key: 'openPerRun', label: 'Jobs to open per search', min: 1, max: 150, help: 'For all countries together.' },
+  { key: 'pagesPerTitle', label: 'Results pages per job title', min: 1, max: 4, help: '25 jobs a page, in each country.' },
+]);
+
+/**
+ * The search-limit fields, filled from `limits`.
+ * @param {SearchLimits} limits
+ */
+function limitFields(limits) {
+  const inputs = LIMIT_FIELDS.map((f) => /** @type {HTMLInputElement} */ (h('input', {
+    id: `f-${f.key}`, type: 'number', min: f.min, max: f.max, step: 1, value: limits[f.key],
+  })));
+  const posted = /** @type {HTMLSelectElement} */ (h('select', { id: 'f-postedWithin' },
+    ...[['day', 'Past 24 hours'], ['week', 'Past week'], ['month', 'Past month']]
+      .map(([v, label]) => h('option', { value: v, selected: limits.postedWithin === v }, label))));
+  const el = h('div', { class: 'profile-fields' },
+    h('div', { class: 'field-row' }, ...LIMIT_FIELDS.map((f, i) => h('div', { class: 'field' },
+      h('label', { for: `f-${f.key}` }, f.label), inputs[i], h('span', { class: 'muted small' }, `${f.help} ${f.min}–${f.max}.`)))),
+    h('div', { class: 'field' }, h('label', { for: 'f-postedWithin' }, 'Posted within'), posted));
+  return {
+    el,
+    /** @returns {SearchLimits | string} what the form shows now, or what is wrong */
+    value() {
+      /** @type {Record<string, unknown>} */
+      const out = { postedWithin: posted.value };
+      for (const [i, f] of LIMIT_FIELDS.entries()) {
+        const v = inputs[i].value.trim();
+        const n = Number(v);
+        if (!/^\d+$/.test(v) || n < f.min || n > f.max) return `${f.label} must be a whole number from ${f.min} to ${f.max}.`;
+        out[f.key] = n;
+      }
+      return /** @type {SearchLimits} */ (out);
+    },
+    reset() {
+      LIMIT_FIELDS.forEach((f, i) => { inputs[i].value = String(DEFAULT_LIMITS[f.key]); });
+      posted.value = DEFAULT_LIMITS.postedWithin;
+    },
+  };
+}
+
+/** @type {SearchLimits} same as the server's defaults */
+const DEFAULT_LIMITS = { savePerCountry: 10, openPerCountry: 25, openPerRun: 80, pagesPerTitle: 2, postedWithin: 'week' };
 
 // ---------- Setup pieces (shared by the wizard and Settings) ----------
 
@@ -823,7 +872,7 @@ async function renderSetup(step) {
 async function renderSettings() {
   /** @type {Setup} */
   let s;
-  /** @type {{ countries: Country[] }} */
+  /** @type {{ countries: Country[], limits: SearchLimits }} */
   let settings;
   /** @type {{ markdown: string | null }} */
   let cvText;
@@ -902,11 +951,31 @@ async function renderSettings() {
   const countrySection = section('Target countries', 'The job search looks for jobs on LinkedIn in these countries.',
     h('p', { class: 'muted small' }, VISA_HELP), picker.el, h('div', { class: 'form-foot' }, count, saveC));
 
+  // Search limits
+  const limits = limitFields(settings.limits);
+  const saveL = /** @type {HTMLButtonElement} */ (h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+    const v = limits.value();
+    if (typeof v === 'string') { toast(v); return; }
+    saveL.disabled = true;
+    try {
+      await api('/api/settings/limits', { method: 'PUT', body: JSON.stringify(v) });
+      toast('Search limits saved');
+    } catch (e) {
+      toast(`Could not save: ${/** @type {Error} */ (e).message}`);
+    } finally {
+      saveL.disabled = false;
+    }
+  } }, 'Save'));
+  const resetL = h('button', { class: 'link-btn', type: 'button', onclick: () => limits.reset() }, 'Back to defaults');
+  const limitsSection = section('Search limits',
+    'How much one job search reads and keeps. Higher numbers find more jobs but take longer, and reading too many LinkedIn jobs at once can get your account checked.',
+    limits.el, h('div', { class: 'form-foot' }, resetL, saveL));
+
   app.replaceChildren(backLink(),
     h('div', { class: 'title-block' },
       h('div', null, h('h1', null, 'Settings'), h('p', { class: 'subtitle' }, 'Your CV, what the job search looks for, and connections')),
       h('a', { class: 'btn', href: '#/setup/1' }, 'Run setup again')),
-    cvSection, profileSection, countrySection,
+    cvSection, profileSection, countrySection, limitsSection,
     section('Connections', 'These turn green once they’ve been used.', connectionList(s.seen, reload)));
 }
 

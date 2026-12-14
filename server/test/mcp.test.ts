@@ -146,6 +146,14 @@ test('save_job leaves an already tracked job untouched', () => withClient(async 
   assert.equal(after.status, 'interview');
 }));
 
+test('get_search_settings returns the search limits from Settings', () => withClient(async (client, repo) => {
+  assert.deepEqual(json(await call(client, 'get_search_settings')).limits,
+    { savePerCountry: 10, openPerCountry: 25, openPerRun: 80, pagesPerTitle: 2, postedWithin: 'week', postedWithinParam: 'r604800' });
+  repo.setSearchLimits({ openPerRun: 40, postedWithin: 'month' });
+  const { limits } = json(await call(client, 'get_search_settings'));
+  assert.deepEqual([limits.openPerRun, limits.postedWithinParam], [40, 'r2592000']);
+}));
+
 test('get_search_settings also lists every available country', () => withClient(async (client, repo) => {
   repo.setTargetCountries([]);
   const body = json(await call(client, 'get_search_settings'));
