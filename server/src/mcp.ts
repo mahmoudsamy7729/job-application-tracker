@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { type AppDeps, CV_PDF_NAME } from './http.ts';
-import type { Job } from './jobs.ts';
+import { DECISIONS, type Job } from './jobs.ts';
 import { matchJobsForEmail } from './match.ts';
 import { saveTailoredCv } from './cv.ts';
 import { STATUSES } from './status.ts';
@@ -64,6 +64,22 @@ export function createMcpServer({ repo, cvDir, dataDir }: AppDeps): McpServer {
     description: 'Add a note to a job history, e.g. an interview date, a contact person, or an email that does not change the status.',
     inputSchema: { id, text: z.string().min(1) },
   }, guard(({ id, text }) => repo.addEvent(id, 'note', text)));
+
+  server.registerTool('save_rating', {
+    description: "Save Claude's match rating of a job against the user's CV and job-search profile (the rate-jobs skill). "
+      + "decision: 'apply' = apply with the CV as it is, 'tailor' = tailor the CV first then apply (cvTips says what to change), "
+      + "'skip' = not worth applying. A new rating replaces the old one. It never changes the job's status. "
+      + 'Returns the job (without description) with its rating.',
+    inputSchema: {
+      id,
+      score: z.number().int().min(0).max(100).describe('0–100, see the rubric in the rate-jobs skill'),
+      decision: z.enum(DECISIONS),
+      summary: z.string().min(1).describe('One line: why this score'),
+      strengths: z.array(z.string()).describe('Where the CV meets the posting, each tied to both'),
+      gaps: z.array(z.string()).describe('What the posting asks that the CV lacks'),
+      cvTips: z.string().optional().describe("What to bring forward or change in the CV for this job; required when decision is 'tailor'"),
+    },
+  }, guard(({ id, ...rating }) => summary(repo.setRating(id, rating))));
 
   server.registerTool('find_jobs_for_email', {
     description: 'Find which tracked jobs an email is about, from its sender (e.g. "Acme Recruiting <no-reply@greenhouse.io>") and subject. Returns candidates, most recently updated first.',
