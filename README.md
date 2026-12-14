@@ -6,7 +6,33 @@ a small local server keeps them in a database on your PC and lets Claude read an
 
 Everything stays on your computer: `data/tracker.db` (jobs), `cvs/` (tailored CVs).
 
-## Setup (once)
+## Quick install (one command)
+
+On Windows, paste this into PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/mahmoudsamy7729/job-application-tracker/main/scripts/install.ps1 | iex
+```
+
+It:
+- checks for git and Node 24+, and offers to install them with `winget` if they're missing (it asks first);
+- downloads MY-Tracker into `%USERPROFILE%\MY-Tracker`, or updates the copy you already have (running it again is safe);
+- installs the server and starts it, now and at every login;
+- connects Claude Code to it;
+- opens Claude on `/setup`, which asks for your CV and the countries you want. If you use the Claude desktop app
+  instead of the `claude` command, it tells you which folder to open in the Code tab, where you type `/setup`.
+
+To install somewhere else, first run `$env:MYTRACKER_DIR = 'D:\MY-Tracker'` in the same window.
+
+Already in a Claude Code session? Paste this instead:
+
+> Install MY-Tracker: in PowerShell, set `$env:MYTRACKER_NO_LAUNCH = '1'` and run
+> `irm https://raw.githubusercontent.com/mahmoudsamy7729/job-application-tracker/main/scripts/install.ps1 | iex`.
+> Then tell me which folder to open a new session in, so I can type `/setup` there.
+
+Loading the browser extension and connecting Gmail stay manual (steps 3 and 5 below); `/setup` explains them.
+
+## Setup by hand (once)
 
 1. **Install dependencies** (Node 24 is required):
    ```powershell

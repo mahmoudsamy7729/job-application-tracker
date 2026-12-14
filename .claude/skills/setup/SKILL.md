@@ -20,7 +20,11 @@ running or this session isn't connected to it:
   login) and check `http://127.0.0.1:4177/api/health` returns `{"ok":true}`.
 - Then tell the user to reconnect the `my-tracker` MCP server (approve it when asked, or `/mcp` → reconnect in
   Claude Code) and say `/setup` again, and stop: the tools only appear after that.
-- Without a shell: point the user to README steps 1–4 and stop.
+- If this session's folder isn't MY-Tracker (there is no `server/src/index.ts`), install it first: in
+  PowerShell run `$env:MYTRACKER_NO_LAUNCH = '1'; irm https://raw.githubusercontent.com/mahmoudsamy7729/job-application-tracker/main/scripts/install.ps1 | iex`.
+  If it stops because git or Node 24 is missing, give the user its message (where to get it) and stop. Otherwise tell the
+  user to open a new Claude Code session in the folder it printed and type `/setup` there, and stop.
+- Without a shell: point the user to the README's Quick install (or steps 1–4) and stop.
 
 Read `left` in the status: it lists the steps still open. Skip every step below that isn't in it, unless the
 user asked to redo it.
