@@ -1,6 +1,6 @@
 ---
 name: job-search
-description: Find recent jobs on LinkedIn and Google Careers that fit the user's CV and job-search profile in their target countries and save them to MY-Tracker as "saved" (apply later). Use when the user says "find me jobs", "search for jobs", "look for new jobs", "/job-search", asks for jobs in a country ("any AI jobs in Germany this week?"), or says "set up my job search" (then only fill the profile from the CV; see Setup only).
+description: Find recent jobs on LinkedIn and Google Careers that fit the user's CV and job-search profile in their target countries and save them to MY-Tracker as "saved" (apply later). Use when the user says "find me jobs", "search for jobs", "look for new jobs", "/job-search", or asks for jobs in a country ("any AI jobs in Germany this week?"). For "set up my job search" use the setup skill (/setup).
 ---
 
 # Job search
@@ -34,11 +34,10 @@ change the saved settings. Their geoIds are in `get_search_settings`' `available
 list isn't supported yet, so say so. If `get_search_settings` returns no countries and the request names none,
 tell the user to pick them in the dashboard and stop.
 
-## Setup only ("set up my job search")
+## Setup
 
-Do step 1 below and nothing else: read the CV, fill the profile, and report. In the report, list the target
-countries with whether each is treated as needing a visa (`needsVisa`), and say the user can change that per
-country in Settings → Target countries, or tell you. Don't open LinkedIn.
+First-run setup (CV, profile, countries, visas) is the setup skill's job (`/setup`). If setup isn't done when
+the user asks for a search, step 1 below fills only what the search needs.
 
 ## Steps
 
