@@ -16,3 +16,23 @@ button:disabled { opacity: .5; cursor: default; }
 #status.warn { color: var(--warn); }
 #status.err { color: var(--err); }
 .muted { margin: 0; opacity: .7; }
+#picker { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
+#picker[hidden] { display: none; }
+#picker .all { flex-direction: row; align-items: center; gap: 6px; }
+#jobs { list-style: none; margin: 0; padding: 0; max-height: 380px; overflow-y: auto; border-top: 1px solid #8c959f55; }
+#jobs li { border-bottom: 1px solid #8c959f55; }
+#jobs label { flex-direction: row; align-items: flex-start; gap: 8px; padding: 6px 2px; font-weight: 400; cursor: pointer; }
+#jobs input { margin-top: 2px; }
+#jobs .title { font-weight: 600; }
+#jobs .meta { display: block; opacity: .7; }
+#jobs .result { margin-left: auto; white-space: nowrap; font-weight: 600; }
+#jobs .result.ok { color: var(--ok); }
+#jobs .result.warn { color: var(--warn); }
+#jobs .result.err { color: var(--err); }
+#many-status { margin: 0; min-height: 1.4em; font-weight: 600; }
+#pending { padding: 0 12px 12px; }
+#pending:empty { display: none; }
+#many-status.ok { color: var(--ok); }
+#many-status.warn { color: var(--warn); }
+#many-status.err { color: var(--err); }
+form[hidden] { display: none; }

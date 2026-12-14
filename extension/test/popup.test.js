@@ -13,7 +13,7 @@ const PAGE_JOB = {
 };
 
 // Loads popup.html with its scripts and a fake chrome.* API. `server(job)` plays the local server.
-async function openPopup({ server, pageJob = PAGE_JOB, injectFails = false, stored = [] }) {
+async function openPopup({ server, pageJob = PAGE_JOB, injectFails = false, stored = [], pages = {} }) {
   const html = read('popup.html').replace(/<script src="[^"]+"><\/script>/g, '');
   const dom = new JSDOM(html, { runScripts: 'outside-only', url: 'chrome-extension://test/popup.html' });
   const w = dom.window;
@@ -34,14 +34,18 @@ async function openPopup({ server, pageJob = PAGE_JOB, injectFails = false, stor
   Object.defineProperty(w.navigator, 'locks', {
     value: { request: (_name, fn) => { const r = tail.then(fn); tail = r.catch(() => {}); return r; } },
   });
-  w.fetch = async (_url, opts) => {
+  w.fetch = async (url, opts) => {
+    if (!opts || !opts.method) { // GET: a job page the picker reads
+      const html = pages[url];
+      return { ok: html !== undefined, status: html === undefined ? 404 : 200, text: async () => html || '' };
+    }
     const job = JSON.parse(opts.body);
     posted.push(job);
     const res = await server(job);
     return { ok: res.status < 300, status: res.status, json: async () => res.body };
   };
   // Browser <script> tags share top-level consts; separate evals don't, so run them as one script.
-  w.eval(['queue.js', 'common.js', 'popup.js'].map(read).join('\n;\n'));
+  w.eval(['queue.js', 'common.js', 'extract.js', 'popup.js'].map(read).join('\n;\n'));
   await settle();
   return { w, $: (id) => w.document.getElementById(id), store, posted };
 }
@@ -117,4 +121,54 @@ test('opening the popup sends jobs left from before', async () => {
   assert.deepEqual(p.posted.map((j) => j.title), ['Old']);
   assert.deepEqual(p.store.pendingJobs, []);
   assert.equal(p.$('pending').textContent, '');
+});
+
+const G = 'https://www.google.com/about/careers/applications/jobs/results/';
+const LIST = { list: [
+  { title: 'Data Analyst', company: 'Google', location: 'Dublin, Ireland', url: `${G}111-data-analyst`, source: 'google' },
+  { title: 'SRE Manager', company: 'Google Cloud', location: 'Zürich', url: `${G}222-sre-manager`, source: 'google' },
+  { title: 'Designer', company: 'YouTube', location: 'London', url: `${G}333-designer`, source: 'google' },
+] };
+const JOB_PAGE = `<div><div><h2>Data Analyst</h2><span><i>corporate_fare</i><span>Google</span></span>
+  <span><i>place</i><span>Dublin, Ireland</span></span></div>
+  <div><h3>Minimum qualifications:</h3><ul><li>SQL.</li></ul></div><div><h3>About the job</h3><p>Numbers.</p></div></div>`;
+
+test('a page of jobs shows a picker and saves the ticked ones with their descriptions', async () => {
+  const p = await openPopup({ server: async () => ({ status: 201, body: { created: true } }), pageJob: LIST, pages: { [`${G}111-data-analyst`]: JOB_PAGE } });
+  assert.equal(p.$('form').hidden, true);
+  assert.equal(p.$('picker').hidden, false);
+  const items = [...p.w.document.querySelectorAll('#jobs li')];
+  assert.deepEqual(items.map((li) => li.querySelector('.title').textContent), ['Data Analyst', 'SRE Manager', 'Designer']);
+  assert.equal(items[1].querySelector('.meta').textContent, 'Google Cloud · Zürich');
+  assert.equal(p.$('save-many').disabled, true);
+
+  const boxes = items.map((li) => li.querySelector('input'));
+  boxes[0].checked = true;
+  boxes[1].checked = true;
+  p.$('jobs').dispatchEvent(new p.w.Event('change'));
+  assert.equal(p.$('save-many').textContent, 'Save 2 selected');
+  assert.equal(p.$('all').indeterminate, true);
+
+  p.$('save-many').click();
+  await settle();
+  assert.deepEqual(p.posted.map((j) => j.title), ['Data Analyst', 'SRE Manager']);
+  assert.match(p.posted[0].description, /Minimum qualifications:[\s\S]*SQL\.[\s\S]*Numbers\./);
+  assert.equal(p.posted[0].applied, false);
+  assert.equal(p.posted[0].source, 'google');
+  assert.equal(p.posted[1].description, undefined, 'job page not found: the card alone is saved');
+  assert.equal(p.posted[1].company, 'Google Cloud');
+  assert.deepEqual(items.map((li) => li.querySelector('.result').textContent), ['✓ Saved', '✓ Saved', '']);
+  assert.equal(p.$('many-status').textContent, '✓ 2 saved for later');
+});
+
+test('picker: select all, and server offline keeps the jobs', async () => {
+  const p = await openPopup({ server: offline, pageJob: LIST });
+  p.$('all').checked = true;
+  p.$('all').dispatchEvent(new p.w.Event('change'));
+  assert.equal(p.$('save-many').textContent, 'Save 3 selected');
+  p.$('save-many').click();
+  await settle();
+  assert.equal(p.store.pendingJobs.length, 3);
+  assert.match(p.$('many-status').textContent, /Server offline — 3 saved locally/);
+  assert.match(p.$('pending').textContent, /3 jobs waiting/);
 });

@@ -1,5 +1,50 @@
 // Reads a job posting from a page. Pure: takes a Document and a Location, returns strings ('' when unknown).
 // Classic script: injected into the page by the popup, and required by Node tests.
+// Only function declarations at the top level: the popup injects this file again each time it opens.
+
+// Google Careers: '' when loc is not on it, else 'job' (one posting open) or 'results' (a list of cards).
+function googleCareersPage(loc) {
+  const host = (loc.hostname || '').toLowerCase();
+  const path = loc.pathname || '';
+  if ((host !== 'www.google.com' && host !== 'google.com') || !path.startsWith('/about/careers/applications/jobs/results')) return '';
+  return /\/jobs\/results\/\d+/.test(path) ? 'job' : 'results';
+}
+
+// Google writes Material icon names as text: "corporate_fare" marks the company, "place" the location.
+function googleIconText(root, name) {
+  const icon = Array.from(root.querySelectorAll('i')).find((i) => i.textContent.trim() === name);
+  if (!icon || !icon.parentElement) return '';
+  return icon.parentElement.textContent.replace(name, '').replace(/\s+/g, ' ').replace(/\s+;/g, ';').trim();
+}
+
+// A Google Careers job link without the search filters, so the same job is always the same URL.
+function googleJobUrl(href) {
+  const u = new URL(href);
+  return u.origin + u.pathname;
+}
+
+// The job cards on a Google Careers results page; [] anywhere else.
+function listJobs(doc, loc) {
+  if (googleCareersPage(loc) !== 'results') return [];
+  const jobs = [];
+  const seen = new Set();
+  for (const a of doc.querySelectorAll('a[href*="jobs/results/"]')) {
+    const href = new URL(a.getAttribute('href'), doc.baseURI);
+    if (googleCareersPage(href) !== 'job') continue;
+    const url = googleJobUrl(href.href);
+    if (seen.has(url)) continue;
+    let card = a.closest('li') || a;
+    while (!card.querySelector('h3') && card.parentElement) card = card.parentElement;
+    const h3 = card.querySelector('h3');
+    const title = (h3 ? h3.textContent : (a.getAttribute('aria-label') || '').replace(/^Learn more about /, ''))
+      .replace(/\s+/g, ' ').trim();
+    if (!title) continue;
+    seen.add(url);
+    jobs.push({ title, company: googleIconText(card, 'corporate_fare'), location: googleIconText(card, 'place'), url, source: 'google' });
+  }
+  return jobs;
+}
+
 function extractJob(doc, loc) {
   const MAX_DESCRIPTION = 20000;
   const BLOCK = /^(P|DIV|LI|UL|OL|BR|H[1-6]|TR|SECTION|ARTICLE|HEADER|FOOTER|TABLE)$/;
@@ -130,10 +175,32 @@ function extractJob(doc, loc) {
     }
   }
 
+  if (googleCareersPage(loc) === 'job') {
+    // No JSON-LD and scrambled class names. The open posting is the block that holds both
+    // its "Minimum qualifications" / "About the job" headings and an h2 (the job title).
+    job.source = 'google';
+    job.url = googleJobUrl(loc.href);
+    const heading = Array.from(doc.querySelectorAll('h3'))
+      .find((h) => /^(Minimum qualifications|About the job)/.test(clean(h.textContent)));
+    let pane = heading;
+    while (pane && !pane.querySelector('h2')) pane = pane.parentElement;
+    if (pane) {
+      job.title = clean(pane.querySelector('h2').textContent);
+      job.company = googleIconText(pane, 'corporate_fare');
+      job.location = googleIconText(pane, 'place');
+      const all = toText(pane);
+      const start = all.search(/Minimum qualifications|Preferred qualifications|About the job/);
+      const end = all.indexOf('Information collected and processed');
+      job.description = all.slice(Math.max(start, 0), end < 0 ? undefined : end).trim();
+    }
+    job.title = job.title || clean(doc.title).replace(/\s+—\s+Google Careers$/, '');
+    job.company = job.company || 'Google';
+  }
+
   job.title = job.title || text('h1') || meta('og:title');
   job.company = job.company || meta('og:site_name');
   job.description = job.description.slice(0, MAX_DESCRIPTION);
   return job;
 }
 
-if (typeof module !== 'undefined') module.exports = { extractJob };
+if (typeof module !== 'undefined') module.exports = { extractJob, listJobs };
