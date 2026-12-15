@@ -25,8 +25,8 @@ get the run ready, start one agent per site, and write the report when they are 
   Google Careers, Arbeitnow and Relocate.me are public and need no sign-in, so a run that skips LinkedIn needs
   no LinkedIn session.
 - A tool for starting agents (Claude Code's Agent tool). Without one, search the sites yourself one after
-  another, each in its own tab as Browser tabs says, following the same site sections, then save and report as
-  below.
+  another, each in its own tab as Browser tabs says and only in its countries (step 2), following
+  the same site sections, then save and report as below.
 
 ## Inputs (the request may override any of these for this run only)
 
@@ -45,20 +45,31 @@ tell the user to pick them in the dashboard and stop.
 
 ## Sources
 
-One agent per row. A source runs only when the request keeps it and at least one target country is in its
-Countries column.
+One agent per row, on the row's **Model** (the Agent tool's `model`).
 
-| Source | `source` in `save_job` | Sign-in | Countries | Section |
+**Which countries each site searches** comes from `get_search_settings` `sites`: per site (`id` = the row's
+`source`), `countries` are the target countries it searches, `notCovered` the ones it has no jobs in, and `off`
+the ones the user turned off in Settings → Countries per site (http://127.0.0.1:4177/#/settings). Where each
+site has jobs is set once in `server/src/sites.ts` and comes back as `covers` (`all`, or the codes listed). So
+with targets Netherlands, Ireland, Canada, Germany and Estonia, Arbeitnow
+searches Germany only, and a site the user turned off for Estonia skips Estonia.
+
+| Source | `source` in `save_job` | Sign-in | Model | Section |
 |---|---|---|---|---|
-| LinkedIn | `linkedin` | the user's LinkedIn session | all | LinkedIn |
-| Google Careers | `google` | none | all | Google Careers |
-| Arbeitnow | `arbeitnow` | none | Germany, United Kingdom, France, Switzerland | Arbeitnow |
-| Relocate.me | `relocate.me` | none | all | Relocate.me |
+| LinkedIn | `linkedin` | the user's LinkedIn session | `opus` | LinkedIn |
+| Google Careers | `google` | none | `sonnet` | Google Careers |
+| Arbeitnow | `arbeitnow` | none | `sonnet` | Arbeitnow |
+| Relocate.me | `relocate.me` | none | `sonnet` | Relocate.me |
 
-**Adding a site:** add a row here and a `## <Source>` section under Sites with the same parts as the others:
-what the site is, then numbered steps **Search**, **Shortlist**, **Read**, **Save** (the `save_job` fields
-that are special to it), its **Limits**, and its snippets. Nothing else changes: the run starts an agent for the
-new row on its own.
+LinkedIn runs on Opus because it is the riskiest part (the user's own account, pace, blocks); the public sites
+run on Sonnet to save tokens.
+
+**Adding a site:** add it to `server/src/sites.ts` (its id, name, and the countries it really has jobs in: a
+Europe-only board lists the European codes from `countries.ts`, not `all`), add a row here, and add a
+`## <Source>` section under Sites with the same parts as the others: what the site is, then numbered steps
+**Search**, **Shortlist**, **Read**, **Save** (the `save_job` fields that are special to it), its **Limits**,
+and its snippets. Pick `sonnet` unless the site needs the user's sign-in. Nothing else changes: Settings shows the
+new site with every country on, and the run starts an agent for it with its countries and model.
 
 ## Setup
 
@@ -84,11 +95,20 @@ the user asks for a search, step 1 below fills only what the search needs.
 
    The agents read the CV, settings and tracked jobs themselves, so all you pass on is what the request
    changes for this run.
-2. **Pick the sources** for this run from Sources.
+2. **Pick the sources and their countries:** the sources the request keeps, each with its countries, and a
+   line for the report about any country it won't search:
+   - **Usual run** (countries from Settings): the site's `sites[].countries`. A site left with none doesn't
+     run: `<Source>: not searched (you turned it off for <its off countries>)` when its `off` isn't empty, else
+     `<Source>: not searched (no jobs in your countries)`. A site that runs with some countries `off`:
+     `<Source>: skipped <countries> (turned off in Settings)`.
+   - **The request names countries** for this run: each site gets the named countries it has jobs in
+     (`sites[].covers`: `all`, or the codes listed). A named country a site has no jobs in:
+     `<Source>: no jobs in <country>`. A named country the user had turned off for a site is searched anyway,
+     since they asked for it now: `<Source>: searched <country> because you asked, though it's off in Settings`.
 3. **Start one agent per source, all in one message**, so they run at the same time (a general-purpose agent,
-   in the background). Give each the Agent brief below. Don't search yourself meanwhile: wait until every agent
-   has reported. If an agent fails or never reports, say so for its source in the report; don't redo its work
-   unless the user asks.
+   in the background, with `model` from the row's Model). Give each the Agent brief below, with only its own
+   countries from step 2, by name (`countries` gives each code's name). Don't search yourself meanwhile: wait until every agent has reported. If an agent
+   fails or never reports, say so for its source in the report; don't redo its work unless the user asks.
 4. **Check for the same job saved twice.** Agents check the tracker before each save, but two can find the
    same job at the same moment. Call `list_jobs` again: if a job saved in this run has the same company and title
    (as Tracked jobs defines it) as another tracked job, `add_note` on the newer one:
@@ -98,8 +118,8 @@ the user asks for a search, step 1 below fills only what the search needs.
 6. **Report** to the user (in their language) from the agents' results, as two short tables: **Saved**
    (source, company, title, place, why) and **Skipped** (source, company, title, reason; "already saved from
    LinkedIn" for a job tracked from another site), plus one line per country and source with how many you
-   looked at, and the possible duplicates from step 4. If an agent stopped early (`stopped`), say where and why
-   first. End with the dashboard link http://127.0.0.1:4177/.
+   looked at, the lines from step 2, and the possible duplicates from step 4. If an agent stopped early
+   (`stopped`), say where and why first. End with the dashboard link http://127.0.0.1:4177/.
 
 ## Agent brief
 
@@ -110,9 +130,10 @@ Search <Source> for jobs for the MY-Tracker user and save the ones that fit. You
 <absolute path of this SKILL.md>: read the parts "Inputs", "Browser tabs", "Tracked jobs", "Shortlist rules",
 "Fit rules", "Saving a job" and "<Source>" (plus any section it points you to), and follow them. Search only <Source>.
 
-This run: countries <all selected | the names the request gives>, job titles <profile titles | the ones the
-request gives>, posted within <settings | today / this week / this month>, limits <settings | what the request
-says, e.g. "save 20 per country">.
+This run: countries <this source's countries from step 2, by name> (search only these, even though
+get_search_settings lists more), job titles <profile titles | the ones the request gives>, posted within
+<settings | today / this week / this month>, limits <settings | what the request says, e.g. "save 20 per
+country">.
 
 First load the tools you need (with ToolSearch if they are deferred): the my-tracker tools get_base_cv,
 get_search_settings, list_jobs, save_job and add_note, and the Claude in Chrome tools tabs_create_mcp,

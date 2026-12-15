@@ -8,6 +8,7 @@ import { matchJobsForEmail } from './match.ts';
 import { CV_PDF_MAX, saveTailoredCv, storeBaseCvPdf } from './cv.ts';
 import { STATUSES } from './status.ts';
 import { COUNTRIES } from './countries.ts';
+import { SITES, siteCovers } from './sites.ts';
 
 /** LinkedIn's f_TPR value for each "posted within" choice. */
 const POSTED_WITHIN_PARAM: Record<PostedWithin, string> = { day: 'r86400', week: 'r604800', month: 'r2592000' };
@@ -112,7 +113,7 @@ export function createMcpServer({ repo, cvDir, dataDir }: AppDeps): McpServer {
   }));
 
   server.registerTool('get_search_settings', {
-    description: "Get the countries the user wants to find jobs in (chosen in the dashboard's Search settings), each with its LinkedIn geoId for search links like https://www.linkedin.com/jobs/search/?keywords=AI%20Engineer&geoId=<geoId>&f_TPR=r604800&sortBy=DD and needsVisa: whether the user needs visa sponsorship to work there (their answer in Settings; unanswered = yes, except the country they live in). `available` lists every supported country the same way, for when the user names other countries for one search. `limits` is how much one run reads and keeps (set by the user in Settings): savePerCountry (LinkedIn jobs to save per country), openPerCountry and openPerRun (jobs to open and read), pagesPerTitle (LinkedIn results pages per country × title, 25 jobs each), and postedWithin with postedWithinParam, the LinkedIn f_TPR value for search links.",
+    description: "Get the countries the user wants to find jobs in (chosen in the dashboard's Search settings), each with its LinkedIn geoId for search links like https://www.linkedin.com/jobs/search/?keywords=AI%20Engineer&geoId=<geoId>&f_TPR=r604800&sortBy=DD and needsVisa: whether the user needs visa sponsorship to work there (their answer in Settings; unanswered = yes, except the country they live in). `available` lists every supported country the same way, for when the user names other countries for one search. `limits` is how much one run reads and keeps (set by the user in Settings): savePerCountry (LinkedIn jobs to save per country), openPerCountry and openPerRun (jobs to open and read), pagesPerTitle (LinkedIn results pages per country × title, 25 jobs each), and postedWithin with postedWithinParam, the LinkedIn f_TPR value for search links. `sites` is, per job site (id = the save_job source), which target countries it searches (`countries`, codes), which it has no jobs in (`notCovered`), which the user turned off in Settings → Countries per site (`off`), and where the site has jobs at all (`covers`: all or a list of codes); search each site only in its `countries`.",
     inputSchema: {},
   }, guard(() => searchSettings()));
 
@@ -129,7 +130,9 @@ export function createMcpServer({ repo, cvDir, dataDir }: AppDeps): McpServer {
       ...(countries.length ? [] : [PICK_COUNTRIES]),
       ...(profile.titles.length ? [] : [FILL_PROFILE]),
     ];
-    return notes.length ? { countries, available, profile, limits, notes } : { countries, available, profile, limits };
+    // `covers` (where the site has jobs at all) lets a one-run override pick countries outside the targets.
+    const sites = repo.getSiteCountries().map((s) => ({ ...s, covers: SITES.find((x) => x.id === s.id)?.covers ?? [] }));
+    return notes.length ? { countries, available, profile, limits, sites, notes } : { countries, available, profile, limits, sites };
   };
 
   server.registerTool('set_visa_needs', {
@@ -220,6 +223,32 @@ export function createMcpServer({ repo, cvDir, dataDir }: AppDeps): McpServer {
     if (confirmedByUser !== true) throw new Error('Ask the user and save only their own choice, with confirmedByUser: true.');
     if (!countries.length) throw new Error('pick at least one country');
     repo.setTargetCountries(countries, needsVisa);
+    return searchSettings();
+  }));
+
+  server.registerTool('set_site_countries', {
+    description: 'Save which target countries each job site searches, e.g. { "google": ["NL", "DE"] } (site ids and codes from '
+      + 'get_search_settings `sites`; a site can only get countries it has jobs in). The other target countries of a site given are '
+      + 'turned off; sites left out keep their setting. Only what the user chose in this chat (confirmedByUser: true). Returns the '
+      + 'search settings.',
+    inputSchema: {
+      sites: z.record(z.string(), z.array(z.string())).describe('Site id → country codes that site should search'),
+      confirmedByUser: z.boolean().optional().describe('true only when the user chose them themselves in this chat'),
+    },
+  }, guard(({ sites, confirmedByUser }) => {
+    if (confirmedByUser !== true) throw new Error('Ask the user and save only their own choice, with confirmedByUser: true.');
+    const targets = repo.getTargetCountries();
+    const off = repo.getSiteCountriesOff();
+    for (const [id, codes] of Object.entries(sites)) {
+      const site = SITES.find((s) => s.id === id);
+      if (!site) throw new Error(`unknown job site: ${id} (known: ${SITES.map((s) => s.id).join(', ')})`);
+      const bad = codes.filter((c) => !targets.includes(c) || !siteCovers(site, c));
+      if (bad.length) throw new Error(`${site.name} can't search ${bad.join(', ')}: not a target country, or the site has no jobs there`);
+      const covered = targets.filter((c) => siteCovers(site, c));
+      // Keep what was off outside the targets; within them, off is what the user didn't pick.
+      off[id] = [...off[id].filter((c) => !covered.includes(c)), ...covered.filter((c) => !codes.includes(c))];
+    }
+    repo.setSiteCountriesOff(off);
     return searchSettings();
   }));
 

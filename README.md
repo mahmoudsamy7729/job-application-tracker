@@ -82,7 +82,9 @@ Loading the browser extension and connecting Gmail stay manual (steps 3 and 5 be
   **Settings → Search limits**), for recent jobs that fit
   your CV and profile. At the same time it reads the public job sites: Google Careers, Arbeitnow (Germany, UK, France,
   Switzerland, with a visa sponsorship filter) and Relocate.me (jobs with relocation help). Each site gets its own
-  Claude agent and its own browser tab, so they all run together. It saves the good ones as
+  Claude agent and its own browser tab, so they all run together (LinkedIn's agent on Opus, the others on
+  Sonnet), and each site searches only the countries it has jobs in. Under **Settings → Countries per site** you
+  pick which of your countries each site searches (all on by default). It saves the good ones as
   *Saved* with a note on why they fit, skips a job already saved from another site, and lists what it skipped and why.
   It only reads these sites; it never applies or messages anyone. You can
   override for one run: *"find Python jobs in Germany posted today"*, *"only Arbeitnow"*, *"skip Relocate.me"*. Change what it looks for in your

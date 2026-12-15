@@ -1,13 +1,20 @@
 ---
 name: setup
-description: Set up MY-Tracker from the chat — start the local server if needed, import the user's CV PDF, turn it into text, fill the job-search profile, save the target countries and visa needs the user gives, explain the two steps only the user can do (browser extension, Gmail), and mark setup done. Use when the user says "/setup", "set up the tracker", "set up my job search", "do the setup for me", or asks to finish the dashboard's first-run setup. Safe to run again: it skips what is already done.
+description: Set up MY-Tracker from the chat — start the local server if needed, import the user's CV PDF, turn it into text, fill the job-search profile, save the target countries and visa needs the user gives, show which job sites search which of those countries (and save any the user turns off), explain the two steps only the user can do (browser extension, Gmail), and mark setup done. Use when the user says "/setup", "set up the tracker", "set up my job search", "do the setup for me", or asks to finish the dashboard's first-run setup. Safe to run again: it skips what is already done.
 ---
 
 # Setup
 
 Do the dashboard's first-run setup (http://127.0.0.1:4177/#/setup/1) from the chat. Do every step you can;
 for the two you can't (loading the browser extension, connecting Gmail in Claude), tell the user exactly what to
-click. Talk to the user in their language. Never guess the CV file, the countries, or visa needs: ask.
+click. Talk to the user in their language. Never guess the CV file, the countries, visa needs, or which sites
+search which countries: ask.
+
+Start by telling the user, in two or three sentences, what they are setting up: MY-Tracker is their own
+job-search engine. Instead of them searching job sites and filtering postings by hand, Claude searches every
+site at once (LinkedIn, Google Careers, Arbeitnow, Relocate.me), keeps only the jobs that fit their CV, visa
+needs and languages, saves them with a note on why, and can rate them and tailor their CV. Setup gives it what
+it needs: their CV, where they want to work, and which sites to search where.
 
 ## 1. The server
 
@@ -53,7 +60,22 @@ Settings in the dashboard).
   country they live in, yes elsewhere) but save only their answer.
 - `set_target_countries` with the codes, the `needsVisa` answers, and `confirmedByUser: true`.
 
-## 5. What only the user can do
+## 5. Which sites search which countries
+
+Do this whenever step 4 ran, or when the user asks (it isn't in `left`). Each job site has its own search agent,
+and each searches only some of the user's countries.
+
+- From the `sites` that `set_target_countries` (or `get_search_settings`) returned, show the user a short
+  table: one row per site, its `countries` by name, the ones in `off` marked "turned off by you", and the ones
+  in `notCovered` marked "no jobs there" (e.g. Arbeitnow only has jobs in Germany, the UK, France and
+  Switzerland).
+- Say new countries are searched by every site that has jobs there, and ask whether they want to turn any off
+  (e.g. a country where a site never has jobs for them, to make runs faster) or back on.
+- If they name changes, save only those with `set_site_countries` (`{ siteId: codes to search }` for each site
+  they changed, `confirmedByUser: true`) and show the new table. If they want no changes, save nothing.
+- Tell them they can change this any time in Settings → Countries per site.
+
+## 6. What only the user can do
 
 Explain these two briefly, numbered, in their language; don't try to do them yourself (browsers don't let
 anyone automate `chrome://extensions`, and connectors need the user's own sign-in):
@@ -64,8 +86,9 @@ anyone automate `chrome://extensions`, and connectors need the user's own sign-i
 2. **Gmail** (so Claude can match replies to jobs): in Claude, Settings → Connectors → Gmail. Skip this if
    Gmail tools are available to you right now (then it's already connected).
 
-## 6. Finish
+## 7. Finish
 
 Call `finish_setup`, with `gmailConnected: true` only if Gmail tools are available to you in this session. Then
 report in a short list what you did, what is left (from `left`, in plain words), and the dashboard link
-http://127.0.0.1:4177/. Suggest next steps: `/job-search` to find jobs, `/rate-jobs` to rate the saved ones.
+http://127.0.0.1:4177/, and where to change things later (Settings: profile, target countries, countries per
+site, search limits). Suggest next steps: `/job-search` to find jobs, `/rate-jobs` to rate the saved ones.

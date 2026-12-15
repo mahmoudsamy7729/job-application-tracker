@@ -3,6 +3,7 @@
 import {
   STATUS_ORDER, PICKABLE, statusLabel, countByStatus, filterJobs, sortJobs, relativeTime, formatDate,
   lastUpdate, timeline, connectionStatus, cleanList, profilePatch, searchCountries, matchBand, decisionLabel,
+  siteGrid,
 } from './view.js';
 
 /** @typedef {import('./view.js').Job} Job */
@@ -371,6 +372,7 @@ function timelineCard(job) {
 // ---------- Search settings ----------
 
 /** @typedef {{ code: string, name: string, geoId: number, selected: boolean, needsVisa: boolean }} Country */
+/** @typedef {{ id: string, name: string, covers: 'all' | string[], off: string[] }} SiteSetting */
 /** @typedef {{ savePerCountry: number, openPerCountry: number, openPerRun: number, pagesPerTitle: number,
  *   postedWithin: 'day'|'week'|'month' }} SearchLimits */
 
@@ -711,6 +713,46 @@ async function saveCountries(picker) {
   }
 }
 
+/**
+ * The Countries per site grid with its Save button: a checkbox where the site has jobs, a dash where it has none.
+ * @param {{ countries: Country[], sites: SiteSetting[] }} settings
+ */
+function siteGridForm(settings) {
+  const grid = siteGrid(settings.sites, settings.countries);
+  if (!grid.columns.length) return h('p', { class: 'muted small' }, 'Pick target countries first.');
+  /** @type {{ site: string, code: string, box: HTMLInputElement }[]} */
+  const boxes = [];
+  const head = h('tr', null, h('th', { scope: 'col' }, 'Site'), ...grid.columns.map((c) => h('th', { scope: 'col' }, c.name)));
+  const body = grid.rows.map((r) => h('tr', null, h('th', { scope: 'row' }, r.name), ...r.cells.map((cell, i) => {
+    const country = grid.columns[i].name;
+    if (!cell.covered) return h('td', { class: 'muted', title: `No jobs on ${r.name} in ${country}` }, '—');
+    const box = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', 'aria-label': `${r.name}: ${country}` }));
+    box.checked = cell.on;
+    boxes.push({ site: r.id, code: cell.code, box });
+    return h('td', null, box);
+  })));
+  const save = /** @type {HTMLButtonElement} */ (h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+    // Countries turned off outside the current targets stay off; the grid only changes the ones it shows.
+    const shown = new Set(grid.columns.map((c) => c.code));
+    /** @type {Record<string, string[]>} */
+    const off = Object.fromEntries(settings.sites.map((s) => [s.id, s.off.filter((c) => !shown.has(c))]));
+    for (const b of boxes) if (!b.box.checked) off[b.site].push(b.code);
+    save.disabled = true;
+    try {
+      const next = await api('/api/settings/sites', { method: 'PUT', body: JSON.stringify({ off }) });
+      settings.sites = next.sites;
+      toast('Countries per site saved');
+    } catch (e) {
+      toast(`Could not save: ${/** @type {Error} */ (e).message}`);
+    } finally {
+      save.disabled = false;
+    }
+  } }, 'Save'));
+  return h('div', null,
+    h('div', { class: 'site-grid-wrap' }, h('table', { class: 'site-grid' }, h('thead', null, head), h('tbody', null, ...body))),
+    h('div', { class: 'form-foot' }, h('span'), save));
+}
+
 /** The connections checklist. @param {Setup['seen']} seen @param {() => void} refresh */
 function connectionList(seen, refresh) {
   /** @param {string} name @param {{ tone: string, label: string }} st @param {(Node | string)[]} steps */
@@ -872,7 +914,7 @@ async function renderSetup(step) {
 async function renderSettings() {
   /** @type {Setup} */
   let s;
-  /** @type {{ countries: Country[], limits: SearchLimits }} */
+  /** @type {{ countries: Country[], limits: SearchLimits, sites: SiteSetting[] }} */
   let settings;
   /** @type {{ markdown: string | null }} */
   let cvText;
@@ -945,11 +987,15 @@ async function renderSettings() {
   updateCount();
   const saveC = /** @type {HTMLButtonElement} */ (h('button', { class: 'btn primary', type: 'button', onclick: async () => {
     saveC.disabled = true;
-    if (await saveCountries(picker)) toast('Countries saved');
+    if (await saveCountries(picker)) { toast('Countries saved'); reload(); }
     saveC.disabled = false;
   } }, 'Save'));
-  const countrySection = section('Target countries', 'The job search looks for jobs on LinkedIn in these countries.',
+  const countrySection = section('Target countries', 'The job search looks for jobs in these countries.',
     h('p', { class: 'muted small' }, VISA_HELP), picker.el, h('div', { class: 'form-foot' }, count, saveC));
+
+  // Countries per site
+  const sitesSection = section('Countries per site',
+    'Which of your countries each job site searches. New countries start on.', siteGridForm(settings));
 
   // Search limits
   const limits = limitFields(settings.limits);
@@ -975,7 +1021,7 @@ async function renderSettings() {
     h('div', { class: 'title-block' },
       h('div', null, h('h1', null, 'Settings'), h('p', { class: 'subtitle' }, 'Your CV, what the job search looks for, and connections')),
       h('a', { class: 'btn', href: '#/setup/1' }, 'Run setup again')),
-    cvSection, profileSection, countrySection, limitsSection,
+    cvSection, profileSection, countrySection, sitesSection, limitsSection,
     section('Connections', 'These turn green once they’ve been used.', connectionList(s.seen, reload)));
 }
 

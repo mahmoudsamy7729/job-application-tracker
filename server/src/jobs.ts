@@ -2,6 +2,10 @@ import type { DatabaseSync } from 'node:sqlite';
 import { displayStatus, type DisplayStatus, type Status } from './status.ts';
 import { normalizeUrl } from './url.ts';
 import { COUNTRIES, DEFAULT_COUNTRIES, countryCodeOf, knownCodes } from './countries.ts';
+import { SITES, siteCovers } from './sites.ts';
+
+/** Per job site, over the target countries: the ones it searches, the ones it has no jobs in, the ones the user turned off. */
+export type SiteCountries = { id: string; name: string; countries: string[]; notCovered: string[]; off: string[] };
 
 export type JobInput = {
   title: string;
@@ -252,6 +256,15 @@ export type JobsRepo = {
   getSearchLimits(): SearchLimits;
   /** Merge the given fields onto the search limits; throws ValidationError for a value out of range. */
   setSearchLimits(patch: unknown): SearchLimits;
+  /** Per job site (sites.ts), the country codes the user turned off; every site is listed, new things are on. */
+  getSiteCountriesOff(): Record<string, string[]>;
+  /**
+   * Replace the turned-off countries of every site ({ siteId: codes }; a site left out has none off); throws
+   * ValidationError for anything but known site ids mapped to lists of known country codes.
+   */
+  setSiteCountriesOff(off: unknown): Record<string, string[]>;
+  /** Per job site, in sites.ts order, how the target countries split (see SiteCountries), in target order. */
+  getSiteCountries(): SiteCountries[];
   getSetupState(): SetupState;
   setSetupDone(): void;
   /** Record that Claude, the extension or Gmail (through Claude) was used; written at most once a minute. */
@@ -489,6 +502,39 @@ export function createJobsRepo(db: DatabaseSync, clock: () => Date = () => new D
       const next = { ...readSearchLimits(readSetting('search_limits')), ...parseSearchLimitsPatch(patch) };
       writeSetting('search_limits', next);
       return next;
+    },
+
+    getSiteCountriesOff() {
+      const stored = readSetting('site_countries_off');
+      const map = (stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {}) as Record<string, unknown>;
+      return Object.fromEntries(SITES.map((s) => {
+        const v = map[s.id];
+        return [s.id, Array.isArray(v) ? knownCodes(v.filter((c): c is string => typeof c === 'string')) : []];
+      }));
+    },
+
+    setSiteCountriesOff(off) {
+      if (!off || typeof off !== 'object' || Array.isArray(off)) throw new ValidationError('off must map site ids to lists of country codes');
+      const known = (c: unknown) => typeof c === 'string' && COUNTRIES.some((k) => k.code === c);
+      for (const [id, codes] of Object.entries(off)) {
+        if (!SITES.some((s) => s.id === id)) throw new ValidationError(`unknown job site: ${id}`);
+        if (!Array.isArray(codes) || !codes.every(known)) throw new ValidationError(`${id} must be a list of known country codes`);
+      }
+      const next = Object.fromEntries(SITES.map((s) => [s.id, knownCodes((off as Record<string, string[]>)[s.id] ?? [])]));
+      writeSetting('site_countries_off', next);
+      return next;
+    },
+
+    getSiteCountries() {
+      const targets = this.getTargetCountries();
+      const off = this.getSiteCountriesOff();
+      return SITES.map((s) => ({
+        id: s.id,
+        name: s.name,
+        countries: targets.filter((c) => siteCovers(s, c) && !off[s.id].includes(c)),
+        notCovered: targets.filter((c) => !siteCovers(s, c)),
+        off: targets.filter((c) => siteCovers(s, c) && off[s.id].includes(c)),
+      }));
     },
 
     getSetupState() {
