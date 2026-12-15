@@ -354,8 +354,8 @@ test('get_search_settings lists the countries each site searches', () => withCli
   repo.setTargetCountries(['NL', 'DE']);
   const { sites } = json(await call(client, 'get_search_settings'));
   assert.deepEqual(sites.map((s: { id: string }) => s.id), ['linkedin', 'google', 'arbeitnow', 'relocate.me']);
-  assert.deepEqual(sites[0], { id: 'linkedin', name: 'LinkedIn', countries: ['NL', 'DE'], notCovered: [], off: [] });
-  assert.deepEqual(sites[2], { id: 'arbeitnow', name: 'Arbeitnow', countries: ['DE'], notCovered: ['NL'], off: [] });
+  assert.deepEqual(sites[0], { id: 'linkedin', name: 'LinkedIn', countries: ['NL', 'DE'], notCovered: [], off: [], covers: 'all' });
+  assert.deepEqual(sites[2], { id: 'arbeitnow', name: 'Arbeitnow', countries: ['DE'], notCovered: ['NL'], off: [], covers: ['DE', 'GB', 'FR', 'CH'] });
 }));
 
 test("set_site_countries saves the user's choice per site", () => withClient(async (client, repo) => {
@@ -380,4 +380,11 @@ test('set_site_countries refuses without the user and bad codes', () => withClie
     assert.equal((await call(client, 'set_site_countries', args)).isError, true, JSON.stringify(args));
   }
   assert.deepEqual(repo.getSiteCountriesOff().google, []);
+}));
+
+test('get_search_settings gives where each site has jobs', () => withClient(async (client, repo) => {
+  repo.setTargetCountries(['NL']);
+  const { sites } = json(await call(client, 'get_search_settings'));
+  assert.equal(sites[0].covers, 'all');
+  assert.deepEqual(sites[2].covers, ['DE', 'GB', 'FR', 'CH']);
 }));

@@ -66,10 +66,11 @@ Do this whenever step 4 ran, or when the user asks (it isn't in `left`). Each jo
 and each searches only some of the user's countries.
 
 - From the `sites` that `set_target_countries` (or `get_search_settings`) returned, show the user a short
-  table: one row per site, its `countries` by name, and the ones in `notCovered` marked as "no jobs there"
-  (e.g. Arbeitnow only has jobs in Germany, the UK, France and Switzerland).
-- Say every site searches all of these by default, and ask whether they want to turn any off (e.g. a country
-  where a site never has jobs for them, to make runs faster).
+  table: one row per site, its `countries` by name, the ones in `off` marked "turned off by you", and the ones
+  in `notCovered` marked "no jobs there" (e.g. Arbeitnow only has jobs in Germany, the UK, France and
+  Switzerland).
+- Say new countries are searched by every site that has jobs there, and ask whether they want to turn any off
+  (e.g. a country where a site never has jobs for them, to make runs faster) or back on.
 - If they name changes, save only those with `set_site_countries` (`{ siteId: codes to search }` for each site
   they changed, `confirmedByUser: true`) and show the new table. If they want no changes, save nothing.
 - Tell them they can change this any time in Settings → Countries per site.

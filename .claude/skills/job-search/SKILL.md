@@ -50,8 +50,8 @@ One agent per row, on the row's **Model** (the Agent tool's `model`).
 **Which countries each site searches** comes from `get_search_settings` `sites`: per site (`id` = the row's
 `source`), `countries` are the target countries it searches, `notCovered` the ones it has no jobs in, and `off`
 the ones the user turned off in Settings → Countries per site (http://127.0.0.1:4177/#/settings). Where each
-site has jobs is set once in `server/src/sites.ts`: every supported country, except Arbeitnow (Germany, United
-Kingdom, France, Switzerland). So with targets Netherlands, Ireland, Canada, Germany and Estonia, Arbeitnow
+site has jobs is set once in `server/src/sites.ts` and comes back as `covers` (`all`, or the codes listed). So
+with targets Netherlands, Ireland, Canada, Germany and Estonia, Arbeitnow
 searches Germany only, and a site the user turned off for Estonia skips Estonia.
 
 | Source | `source` in `save_job` | Sign-in | Model | Section |
@@ -95,12 +95,16 @@ the user asks for a search, step 1 below fills only what the search needs.
 
    The agents read the CV, settings and tracked jobs themselves, so all you pass on is what the request
    changes for this run.
-2. **Pick the sources and their countries:** the sources the request keeps, each with its `sites[].countries`.
-   When the request names countries for this run, use those instead, minus the ones the site has no jobs in
-   (see Sources). Drop a source left with no countries, and keep a line for the report: `<Source>: not searched
-   (you turned it off for <its off countries>)` when its `off` isn't empty, else `<Source>: not searched (no jobs
-   in your countries)`. A source that runs but has some countries `off` gets a line too: `<Source>: skipped
-   <countries> (turned off in Settings)`.
+2. **Pick the sources and their countries:** the sources the request keeps, each with its countries, and a
+   line for the report about any country it won't search:
+   - **Usual run** (countries from Settings): the site's `sites[].countries`. A site left with none doesn't
+     run: `<Source>: not searched (you turned it off for <its off countries>)` when its `off` isn't empty, else
+     `<Source>: not searched (no jobs in your countries)`. A site that runs with some countries `off`:
+     `<Source>: skipped <countries> (turned off in Settings)`.
+   - **The request names countries** for this run: each site gets the named countries it has jobs in
+     (`sites[].covers`: `all`, or the codes listed). A named country a site has no jobs in:
+     `<Source>: no jobs in <country>`. A named country the user had turned off for a site is searched anyway,
+     since they asked for it now: `<Source>: searched <country> because you asked, though it's off in Settings`.
 3. **Start one agent per source, all in one message**, so they run at the same time (a general-purpose agent,
    in the background, with `model` from the row's Model). Give each the Agent brief below, with only its own
    countries from step 2, by name (`countries` gives each code's name). Don't search yourself meanwhile: wait until every agent has reported. If an agent
