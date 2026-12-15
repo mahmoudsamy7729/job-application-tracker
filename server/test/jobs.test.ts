@@ -489,3 +489,45 @@ test('a malformed stored search limit falls back to its default', () => {
   assert.equal(repo.getSearchLimits().savePerCountry, 10);
   assert.equal(repo.getSearchLimits().openPerRun, 60);
 });
+
+test('getSiteCountriesOff starts with every site on', () => {
+  const { repo } = setup();
+  assert.deepEqual(repo.getSiteCountriesOff(), { linkedin: [], google: [], arbeitnow: [], 'relocate.me': [] });
+});
+
+test('getSiteCountries splits targets by coverage and choice', () => {
+  const { repo } = setup();
+  repo.setTargetCountries(['NL', 'DE', 'EE']);
+  repo.setSiteCountriesOff({ google: ['EE'] });
+  const byId = Object.fromEntries(repo.getSiteCountries().map((s) => [s.id, s]));
+  assert.deepEqual(byId.linkedin, { id: 'linkedin', name: 'LinkedIn', countries: ['NL', 'DE', 'EE'], notCovered: [], off: [] });
+  assert.deepEqual(byId.google, { id: 'google', name: 'Google Careers', countries: ['NL', 'DE'], notCovered: [], off: ['EE'] });
+  assert.deepEqual(byId.arbeitnow, { id: 'arbeitnow', name: 'Arbeitnow', countries: ['DE'], notCovered: ['NL', 'EE'], off: [] });
+});
+
+test('setSiteCountriesOff rejects bad input and changes nothing', () => {
+  const { repo } = setup();
+  repo.setSiteCountriesOff({ google: ['DE'] });
+  for (const bad of ['x', null, [], { indeed: [] }, { google: 'DE' }, { google: ['XX'] }]) {
+    assert.throws(() => repo.setSiteCountriesOff(bad), ValidationError, JSON.stringify(bad));
+  }
+  assert.deepEqual(repo.getSiteCountriesOff().google, ['DE']);
+});
+
+test('an off country stays off when it leaves and rejoins the targets', () => {
+  const { repo } = setup();
+  repo.setTargetCountries(['NL', 'DE']);
+  repo.setSiteCountriesOff({ linkedin: ['DE'] });
+  repo.setTargetCountries(['NL']);
+  repo.setTargetCountries(['NL', 'DE']);
+  const linkedin = repo.getSiteCountries().find((s) => s.id === 'linkedin');
+  assert.deepEqual(linkedin?.off, ['DE']);
+  assert.deepEqual(linkedin?.countries, ['NL']);
+});
+
+test('stored off-lists drop unknown sites and codes', () => {
+  const db = openDb(':memory:');
+  db.prepare("INSERT INTO settings (key, value) VALUES ('site_countries_off', ?)").run(JSON.stringify({ linkedin: ['DE', 'XX', 7], indeed: ['NL'] }));
+  const repo = createJobsRepo(db);
+  assert.deepEqual(repo.getSiteCountriesOff(), { linkedin: ['DE'], google: [], arbeitnow: [], 'relocate.me': [] });
+});
