@@ -80,8 +80,11 @@ Loading the browser extension and connecting Gmail stay manual (steps 3 and 5 be
   or run `/job-search`. Claude searches LinkedIn in your browser (Claude in Chrome, signed in to
   LinkedIn), slowly and with a cap so it stays close to normal browsing (set how many jobs it reads and keeps under
   **Settings → Search limits**), for recent jobs that fit
-  your CV and profile. At the same time it reads the public job sites: Google Careers, Arbeitnow (Germany, UK, France,
-  Switzerland, with a visa sponsorship filter) and Relocate.me (jobs with relocation help). Each site gets its own
+  your CV and profile. At the same time it reads the public job sites: Google Careers, Hacker News "Who is hiring",
+  Workable (jobs from every company on Workable), Arbeitnow (Germany, UK, France, Switzerland, with a visa
+  sponsorship filter), Relocate.me (jobs with relocation help), Arbeitsagentur (Germany's federal job board),
+  MyCareersFuture (Singapore), Sponsored Jobs UK (employers licensed to sponsor UK visas) and Landing.jobs
+  (Portugal, Poland). None needs an account. Each site gets its own
   Claude agent and its own browser tab, so they all run together (LinkedIn's agent on Opus, the others on
   Sonnet), and each site searches only the countries it has jobs in. Under **Settings → Countries per site** you
   pick which of your countries each site searches (all on by default). It saves the good ones as

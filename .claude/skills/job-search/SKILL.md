@@ -1,12 +1,13 @@
 ---
 name: job-search
-description: Find recent jobs on LinkedIn, Google Careers, Arbeitnow and Relocate.me that fit the user's CV and job-search profile in their target countries and save them to MY-Tracker as "saved" (apply later). Use when the user says "find me jobs", "search for jobs", "look for new jobs", "/job-search", or asks for jobs in a country ("any AI jobs in Germany this week?"). For "set up my job search" use the setup skill (/setup).
+description: Find recent jobs on LinkedIn, Google Careers, Hacker News "Who is hiring", Workable, Arbeitnow, Relocate.me and country job boards (Arbeitsagentur, MyCareersFuture, Sponsored Jobs UK, Landing.jobs) that fit the user's CV and job-search profile in their target countries and save them to MY-Tracker as "saved" (apply later). Use when the user says "find me jobs", "search for jobs", "look for new jobs", "/job-search", or asks for jobs in a country ("any AI jobs in Germany this week?"). For "set up my job search" use the setup skill (/setup).
 ---
 
 # Job search
 
-Find recent jobs on LinkedIn, Google Careers (google.com/about/careers), Arbeitnow (arbeitnow.com and its UK,
-France and Switzerland sites) and Relocate.me (tech jobs with relocation) that fit the user's CV, save the good
+Find recent jobs on the job sites in Sources below (LinkedIn, Google Careers, Hacker News "Who is hiring",
+Workable, Arbeitnow, Relocate.me, and country boards such as Arbeitsagentur for Germany, MyCareersFuture for
+Singapore, Sponsored Jobs UK and Landing.jobs) that fit the user's CV, save the good
 ones in MY-Tracker as **saved**, and report what you kept and what you skipped, with reasons. You only **read**
 these sites: never apply, message, follow, connect, bookmark, subscribe, or change anything on the user's
 accounts.
@@ -22,7 +23,7 @@ get the run ready, start one agent per site, and write the report when they are 
 - A browser where the user is **signed in to LinkedIn**: Claude in Chrome (the user's Brave/Chrome). You read
   LinkedIn's normal job search the way the user would, in their session, so go slowly (see the LinkedIn
   section). If no browser tool is connected, say so and stop. Never sign in for the user or type their password.
-  Google Careers, Arbeitnow and Relocate.me are public and need no sign-in, so a run that skips LinkedIn needs
+  Every other site is public and needs no sign-in, so a run that skips LinkedIn needs
   no LinkedIn session.
 - A tool for starting agents (Claude Code's Agent tool). Without one, search the sites yourself one after
   another, each in its own tab as Browser tabs says and only in its countries (step 2), following
@@ -35,7 +36,7 @@ get the run ready, start one agent per site, and write the report when they are 
 | Sources | every site in Sources below. "Only LinkedIn" / "only Arbeitnow" picks one; "skip Relocate.me" drops one |
 | Countries | `get_search_settings` `countries` (chosen in the dashboard: http://127.0.0.1:4177/#/settings) |
 | Job titles (keywords) | `get_search_settings` `profile.titles` |
-| Posted within | LinkedIn: `limits.postedWithin` from `get_search_settings`, put in search links as `f_TPR=<limits.postedWithinParam>`; "today" in the request = `r86400`, "this week" = `r604800`, "this month" = `r2592000`. Arbeitnow: `date_posted` `24h` / `7d` for day / week, `all` for month (then skip cards older than 30 days). Google Careers and Relocate.me show no useful dates: read newest first / everything not tracked |
+| Posted within | LinkedIn: `limits.postedWithin` from `get_search_settings`, put in search links as `f_TPR=<limits.postedWithinParam>`; "today" in the request = `r86400`, "this week" = `r604800`, "this month" = `r2592000`. Arbeitnow: `date_posted` `24h` / `7d` for day / week, `all` for month (then skip cards older than 30 days). Google Careers and Relocate.me show no useful dates: read newest first / everything not tracked. The other sites: each site's section says how it limits by date |
 | Jobs to save | about `limits.savePerCountry` per country from LinkedIn, plus whatever fits on the other sites (they have far fewer fitting jobs per country) |
 
 If the user names countries in the request ("Germany only this time"), use those for this run and do not
@@ -60,6 +61,12 @@ searches Germany only, and a site the user turned off for Estonia skips Estonia.
 | Google Careers | `google` | none | `sonnet` | Google Careers |
 | Arbeitnow | `arbeitnow` | none | `sonnet` | Arbeitnow |
 | Relocate.me | `relocate.me` | none | `sonnet` | Relocate.me |
+| Hacker News | `hn` | none | `sonnet` | Hacker News |
+| Workable | `workable` | none | `sonnet` | Workable |
+| Arbeitsagentur | `arbeitsagentur` | none | `sonnet` | Arbeitsagentur |
+| MyCareersFuture | `mycareersfuture` | none | `sonnet` | MyCareersFuture |
+| Sponsored Jobs UK | `sponsoredjobs.uk` | none | `sonnet` | Sponsored Jobs UK |
+| Landing.jobs | `landing.jobs` | none | `sonnet` | Landing.jobs |
 
 LinkedIn runs on Opus because it is the riskiest part (the user's own account, pace, blocks); the public sites
 run on Sonnet to save tokens.
@@ -526,7 +533,8 @@ await (async () => {
 })();
 ```
 
-Site job (up to 3 jobs; set `urls`; runs on the Arbeitnow or Relocate.me site the jobs are on):
+Site job (up to 3 jobs; set `urls`; runs in a tab on the site the jobs are on: Arbeitnow, Relocate.me, Workable,
+Arbeitsagentur, Landing.jobs or jobs.ac.uk):
 
 ```js
 await (async () => {
@@ -623,3 +631,664 @@ await (async () => {
 ```
 
 If the list snippet returns an `error`, stop and say so in `stopped`.
+
+## Hacker News
+
+The monthly "Ask HN: Who is hiring?" thread on Hacker News: every top-level comment is one company's post,
+mostly US startups, with some in Europe and Canada and many remote. Posts are free text, usually opening with a
+line like `Company | Role | Location | REMOTE/ONSITE | VISA`, and one post often lists several roles. Read
+through Algolia's public HN API, no sign-in. One agent and one tab on `https://hn.algolia.com/`, for all its
+countries at once.
+
+1. **Search.** Navigate your tab to `https://hn.algolia.com/` and run the **HN cards** snippet once for all your
+   countries:
+   - `words`: the distinctive words of the profile titles plus the main skills, as whole words (`AI`, `LLM`,
+     `Backend`, `Python`, `Django`). Leave out words every post has (`Engineer`, `Developer`, `Software`,
+     `Senior`). A post is a card when its text has any of the words.
+   - `places`: for each of your countries, its English name, other names people write (`UK`, `United Kingdom`,
+     `England`; `USA`, `US`), and its 3–6 main tech cities (`Berlin`, `Munich`, `Hamburg`...). Don't use
+     two-letter codes that mean something else (`CA` is also California, `DE` is also Delaware).
+   - `anywhere = true` also keeps posts whose first line says remote worldwide / anywhere / global.
+   - `months = 1` (the latest thread); `2` when the latest thread started less than 7 days ago (the snippet
+     returns `threads[].started`), to add last month's thread. Ignore "posted within": the thread is monthly.
+     A company that posted in both months comes back once, from the newest post.
+   - If `next` is true, run it again with `from = 30`, `60`...
+   Each card has `id`, `posted`, `company`, `head` (the post's first line), `where` (`head`: a place is in the
+   first line; `anywhere`: remote worldwide; `text`: a place is only further down), `places`, `remote`,
+   `onsite`, `visa` (`yes` / `no` / blank, a hint from the text) and the `words` it matched.
+2. **Shortlist from the cards** with the Shortlist rules (judge the roles in `head`), plus:
+   - Look at `head` cards first. A `text` card is weak (the place may be an office, a customer, or a past job):
+     keep it only if `head` names several roles or "multiple locations".
+   - Drop posts that aren't an engineering job (sales, commission-only, market research testers) and
+     contracts of a few hours a week.
+   - A card whose `head` says remote limited to countries ("Remote (US/Canada)", "REMOTE (EU)") follows the
+     Location fit rule. `anywhere` cards are remote from any country: count them in `looked` under the country
+     `Remote (anywhere)`. Count the other cards under each country their `places` belong to.
+   - `visa: 'no'` in a country where `needsVisa` is true: read it to check, and skip it if it says so.
+3. **Read each shortlisted post** with the **HN job** snippet (set `ids`, at most 3 per call). The post is the
+   whole description. When it lists several roles, pick the one that fits the CV best; when none fits, skip it.
+   Apply the Fit rules to the post text, and the Location rule to the role's place.
+4. **Save each fit** as Saving a job says, with:
+   - `url`: `https://news.ycombinator.com/item?id=<id>` (build it from the `id`; the snippet can't return it).
+   - `title`: the role you picked, as the post words it (e.g. `ML Engineer, Cloud Platform`), not the whole
+     first line.
+   - `company`: the snippet's `company` without tags like `(YC S22)` or `(Series B)`.
+   - `location`: the role's place from the post in your country (e.g. `Berlin, Germany`), or `Remote
+     (worldwide)`.
+   - In the note, add `Apply: <the apply or careers link from the post>` when the post has one: HN posts
+     point there.
+
+**Limits.** The cards snippet downloads each thread once (about 430 KB): run it once per run, plus once per
+extra page. Read about 15 posts per run. The HN job snippet pauses 1.5–3 seconds between posts; wait a few
+seconds between snippet calls. Don't open news.ycombinator.com pages (its robots.txt asks for 30 s between
+requests); everything comes from the API.
+
+HN cards (the latest "Who is hiring?" thread(s); set `words`, `places`, `anywhere`, `months`, `from`; runs on
+hn.algolia.com):
+
+```js
+await (async () => {
+  const words = ['Python', 'Backend', 'AI', 'LLM'];
+  const places = ['Netherlands', 'Amsterdam', 'Rotterdam', 'Germany', 'Berlin', 'Munich', 'Hamburg'];
+  const anywhere = true, months = 1, from = 0;
+  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // Whole words only, so "AI" doesn't match "maintain" and "Java" doesn't match "JavaScript".
+  const hit = (list, text) => list.filter((w) => new RegExp(`(^|[^\\p{L}\\p{N}])${esc(w)}($|[^\\p{L}\\p{N}])`, 'iu').test(text));
+  const plain = (html) => new DOMParser().parseFromString((html || '').replace(/<p>/g, '\n'), 'text/html').body.textContent;
+  const res = await fetch('/api/v1/search_by_date?' + new URLSearchParams({ tags: 'story,author_whoishiring', hitsPerPage: 12 })).catch(() => null);
+  if (!res || !res.ok) return { error: res ? `HTTP ${res.status}` : 'network error' };
+  const threads = (await res.json()).hits.filter((h) => /^Ask HN: Who is hiring\?/i.test(h.title)).slice(0, months);
+  if (!threads.length) return { error: 'no "Who is hiring?" thread found' };
+  const cards = [], seen = new Set();
+  let posts = 0;
+  for (const t of threads) {
+    const r = await fetch(`/api/v1/items/${t.objectID}`).catch(() => null);
+    if (!r || !r.ok) return { error: r ? `HTTP ${r.status} on thread ${t.objectID}` : 'network error' };
+    // Each top-level comment is one company's post; replies under it are ignored.
+    for (const c of (await r.json()).children ?? []) {
+      if (!c.text) continue;
+      posts++;
+      const text = plain(c.text), head = clean(text.split('\n')[0]), body = clean(text);
+      const company = clean(head.split('|')[0]).slice(0, 80);
+      // Many companies post every month: keep only their newest post.
+      if (seen.has(company.toLowerCase())) continue;
+      const matched = hit(words, body);
+      if (!matched.length) continue;
+      const inHead = hit(places, head), inText = hit(places, body);
+      const isAnywhere = /remote[^|]{0,30}\b(world-?wide|anywhere|global(ly)?)\b|\b(world-?wide|anywhere)\b[^|]{0,20}remote/i.test(head);
+      const where = inHead.length ? 'head' : isAnywhere && anywhere ? 'anywhere' : inText.length ? 'text' : '';
+      if (!where) continue;
+      seen.add(company.toLowerCase());
+      cards.push({ id: c.id, posted: String(c.created_at).slice(0, 10), company, head: head.slice(0, 240), where, places: inHead.length ? inHead : inText,
+        remote: /\bremote\b/i.test(head), onsite: /\b(on-?site|hybrid|in[- ]office)\b/i.test(head),
+        visa: /\b(no|not|cannot|can't|unable to|don't|do not|won't)\b[^.\n]{0,30}\b(visa|sponsor)/i.test(body) ? 'no' : /\bvisas?\b|sponsor|relocat/i.test(body) ? 'yes' : '',
+        words: matched });
+    }
+  }
+  const rank = { head: 0, anywhere: 1, text: 2 };
+  cards.sort((a, b) => rank[a.where] - rank[b.where]);
+  return { threads: threads.map((t) => ({ id: t.objectID, title: t.title, started: t.created_at.slice(0, 10) })), posts, matches: cards.length,
+    from, next: cards.length > from + 30, cards: cards.slice(from, from + 30) };
+})();
+```
+
+HN job (up to 3 posts; set `ids`; runs on hn.algolia.com):
+
+```js
+await (async () => {
+  const ids = [50722054, 50729361, 50740032];
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
+  const toText = (html) => {
+    let out = '';
+    const walk = (n) => {
+      if (n.nodeType === 3) { out += n.nodeValue; return; }
+      if (n.nodeType !== 1) return;
+      if (n.nodeName === 'P') out += '\n\n';
+      // HN shortens long link text with "...": keep the real address.
+      if (n.nodeName === 'A' && n.textContent.endsWith('...')) { out += n.getAttribute('href'); return; }
+      n.childNodes.forEach(walk);
+    };
+    walk(new DOMParser().parseFromString(html, 'text/html').body);
+    return out.split('\n').map((l) => l.replace(/[ \t ]+/g, ' ').trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  };
+  const out = [];
+  for (const id of ids) {
+    const res = await fetch(`/api/v1/items/${id}`).catch(() => null);
+    if (!res || !res.ok) { out.push({ id, missing: res ? `HTTP ${res.status}` : 'network error' }); continue; }
+    const c = await res.json();
+    if (!c.text) { out.push({ id, missing: 'deleted' }); continue; }
+    const description = toText(c.text);
+    const head = clean(description.split('\n')[0]);
+    out.push({ id, posted: String(c.created_at).slice(0, 10), company: clean(head.split('|')[0]).slice(0, 80), head: head.slice(0, 300),
+      visa: /\b(no|not|cannot|can't|unable to|don't|do not|won't)\b[^.\n]{0,30}\b(visa|sponsor)/i.test(description) ? 'no' : /\bvisas?\b|sponsor|relocat/i.test(description) ? 'yes' : '',
+      // The browser tool cuts any string longer than ~1500 characters, so the text comes back in parts.
+      descriptionParts: description.match(/[\s\S]{1,1000}/g) ?? [] });
+    await sleep(1500 + Math.random() * 1500);
+  }
+  return out;
+})();
+```
+
+Never save a post that came back `missing` or with empty `descriptionParts`. If the cards snippet returns an
+`error`, or `posts` is 0, the API or the thread changed: stop and say in `stopped` that the Hacker News snippets
+need updating.
+
+## Workable
+
+Workable's public job search (jobs.workable.com). It lists the open jobs of every company that hires through
+the Workable ATS, worldwide, mostly in English, with many startups and scale-ups. It needs no sign-in, and it
+has no visa filter, so the cards show the sentences that mention visas or relocation. One agent and one tab,
+kept on `https://jobs.workable.com/`.
+
+1. **Search.** Navigate your tab to `https://jobs.workable.com/` once. For each country × keyword, run the
+   **Workable cards** snippet with `keyword` = a profile title (e.g. `Backend Engineer`), `country` = the
+   country's English name as `available` gives it, and `dayRange` = `1` / `7` / `30` for today / this week /
+   this month. It asks the site's own job API and returns up to 20 cards per page: url, title, company,
+   location, workplace, posted, language, type, visaText. With `pages` = 2 it follows the next page itself.
+   Matching is loose and wordy titles find little: if a title gives fewer than 5 cards, search again with one
+   short word from it (`Backend`, `Python`, `AI`). In the US and the UK, where one title brings hundreds, use
+   `dayRange` `7` and `pages` 3. `total: 0` is a normal answer for small countries (Estonia, Qatar,
+   Luxembourg): move on.
+2. **Shortlist from the cards** with the Shortlist rules, plus:
+   - Drop cards whose `language` isn't `en` (or another language in `profile.languages`).
+   - A card's country is where the job is posted, not always where the work is. Drop cards whose title or
+     `visaText` puts the job in another country (e.g. "Relocation to Cyprus" listed under Germany).
+   - `visaText` is a strong early signal when the job's country has `needsVisa: true`. Drop the card on "not
+     able to provide visa sponsorship", "must have the right to work", "authorized to work … in the United
+     States", "citizenship required". Keep it gladly on "visa sponsorship", "relocation package / support".
+     An empty `visaText` says nothing: judge after reading.
+   - The same job often shows up under several keywords: dedupe by `url`.
+3. **Read each shortlisted job** with the **Site job** snippet (it is in the Arbeitnow section; set `urls` to the
+   cards' `url`, at most 3 per call) while your tab is on jobs.workable.com. Workable's job data marks every
+   hybrid job as remote, so ignore the snippet's `remote` and use the card's `workplace`. A remote job's
+   `remoteFrom` is the country it hires from: apply the Location fit rule to it. `benefits` stays empty
+   because the benefits are inside the description. Read the visa and relocation lines there.
+4. **Save each fit** as Saving a job says, with `url` exactly as returned (the long
+   `https://jobs.workable.com/view/<code>/<slug>` link, the same one the MY-Tracker extension saves) and
+   `location` = the snippet's `location` (e.g. `Eindhoven, Netherlands`), or the card's when that is blank.
+   Add `(hybrid)` or `(remote)` from the card's `workplace` when it isn't `on_site`.
+
+**Limits.** At most 3 pages per country × keyword and about 15 jobs read per country. The cards snippet
+waits 1 second between pages, and the Site job snippet pauses 1.5–3 seconds between jobs. Wait a few seconds
+between snippet calls. Never open `jobs.workable.com/search?…` pages: robots.txt disallows them, and the API
+gives the same results.
+
+Workable cards (one search, `pages` pages of 20; set `keyword`, `country`, `dayRange`, `workplace`, `pages`;
+runs on jobs.workable.com):
+
+```js
+await (async () => {
+  const keyword = 'Backend Engineer', country = 'Netherlands', dayRange = '7', workplace = '', pages = 2; // workplace: '' | 'on_site' | 'hybrid' | 'remote'
+  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
+  const text = (html) => clean(new DOMParser().parseFromString((html || '').replace(/</g, ' <'), 'text/html').body.textContent);
+  // Workable has no visa filter: show the sentences that mention visas, sponsorship, relocation or the right to work.
+  const signal = /[^.!?]{0,90}\b(visa|sponsorship|right to work|work permit|relocat\w*|authori[sz]ed to work|eligible to work|permanent resident|citizenship)\b[^.!?]{0,90}/gi;
+  const cards = [];
+  let token = '', total = 0, read = 0;
+  while (read < pages) {
+    const p = { query: keyword, location: country, day_range: dayRange };
+    if (workplace) p.workplace = workplace;
+    // The browser tool hides the page token in results, so the snippet follows it itself.
+    if (token) p.pageToken = token;
+    const res = await fetch('/api/v1/jobs?' + new URLSearchParams(p)).catch(() => null);
+    if (!res || !res.ok) return { error: res ? `HTTP ${res.status}` : 'network error', total, pagesRead: read, cards };
+    const j = await res.json();
+    read++;
+    total = j.totalSize ?? total;
+    for (const x of j.jobs ?? []) {
+      const body = text([x.description, x.requirementsSection, x.benefitsSection].join(' '));
+      cards.push({ url: x.url, title: clean(x.title), company: clean(x.company?.title),
+        location: [x.location?.city, x.location?.countryName].filter(Boolean).join(', '), workplace: x.workplace ?? '',
+        posted: String(x.created ?? '').slice(0, 10), language: x.language ?? '', type: x.employmentType ?? '',
+        visaText: [...new Set((body.match(signal) ?? []).map(clean).filter((s) => !/regard to|discriminat/i.test(s)))].slice(0, 2) });
+    }
+    token = j.nextPageToken;
+    if (!token) break;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  return { total, pagesRead: read, more: !!token, cards };
+})();
+```
+
+Never save a Workable job that came back `missing` or with empty `descriptionParts`. If the cards snippet
+returns an `error`, or the Site job snippet says `no job on this page` for jobs the cards just listed, Workable
+changed its site: stop and say in `stopped` that the Workable snippets need updating.
+
+## Arbeitsagentur
+
+The German Federal Employment Agency's job search (Jobsuche, the source behind Make it in Germany): the
+biggest job list for Germany, Germany only. Most postings are in German, even under English titles, and it has
+no visa filter, so for a user without German expect only a few English jobs a week. One agent and one tab,
+on `https://www.arbeitsagentur.de/jobsuche/` the whole time (the snippets only work from that site).
+
+1. **Search.** Navigate your tab to `https://www.arbeitsagentur.de/jobsuche/` and run the **Arbeitsagentur
+   cards** snippet for each keyword, with `days` = 1 / 7 / 30 for today / this week / this month. Use one or two
+   short words per title (`Software Engineer`, `Backend`, `Python`, `AI Engineer`), not the whole title: the
+   search matches titles, occupations and skills, and long titles find little. English words work; German ones
+   (`Softwareentwickler`, `Entwickler`) find more, but those jobs are in German, so use them only when German is
+   in `profile.languages`. It returns up to 50 cards per page (url, title, company, location, posted,
+   `englishTag`), best matches first, without staffing agencies and private recruiters; read page 2 only when
+   page 1 gave fewer than 3 possible fits. When German isn't in `profile.languages`, also run it once with
+   `was` = `m/f/d` and once with `f/m/d`: that lists the postings tagged in English, of every field (about 170
+   each a week), where most English tech jobs turn up.
+2. **Shortlist from the cards** with the Shortlist rules, plus: when German isn't in `profile.languages`, drop
+   cards with German titles (`Entwickler`, `Softwareentwickler:in`, `Mitarbeiter`, `Werkstudent`...) and keep
+   English titles; if more than 10 are left, check them first with the **Arbeitsagentur language** snippet
+   (`urls`, up to 8 per call) and open only `lang: 'en'` ones. Cards with `englishTag: true` are almost always
+   in English. Drop jobs already tracked (the card's `url` is the tracked URL).
+3. **Read each shortlisted job** with the **Site job** snippet (it is in the Arbeitnow section; set `urls`, at
+   most 3 per call), run in your tab on www.arbeitsagentur.de. There is no visa tag: look in the text for
+   "visa", "sponsor", "relocation", "Blue Card" / "Blaue Karte", "Umzug" (a strong keep signal in a country with
+   `needsVisa: true`), and for "Deutschkenntnisse", "fließend Deutsch", "German C1" (German required). The BA
+   cuts long postings at about 6000 characters, so a description can end mid-sentence: save it as it is.
+   `missing` with `HTTP 410` means the job was taken down.
+4. **Save each fit** as Saving a job says, with `url` exactly as returned
+   (`https://www.arbeitsagentur.de/jobsuche/jobdetail/<id>`) and `location` = the snippet's `location` with `DE`
+   written out (e.g. `Berlin, Germany`), or the card's first place plus `, Germany` when it is blank.
+
+**Limits.** At most 2 cards pages per keyword, the 2 English-tag searches at most 2 pages each, and about 15
+jobs read. The Site job snippet pauses 1.5–3 seconds between jobs and the language snippet 1–2 seconds; wait a
+few seconds between snippet calls.
+
+Arbeitsagentur cards (one search page; set `was`, `days`, `page`; runs on www.arbeitsagentur.de):
+
+```js
+await (async () => {
+  const was = 'Software Engineer', days = 7, page = 1;
+  const clean = (s) => new DOMParser().parseFromString(s || '', 'text/html').body.textContent.replace(/\s+/g, ' ').trim();
+  // The BA's own search API; it answers only pages on www.arbeitsagentur.de. zeitarbeit/pav=false drop staffing agencies and recruiters.
+  const res = await fetch('https://rest.arbeitsagentur.de/jobboerse/jobsuche-service/pc/v6/jobs?' + new URLSearchParams({ was, wo: 'Deutschland',
+    angebotsart: 1, veroeffentlichtseit: days, zeitarbeit: false, pav: false, page, size: 50 }), { headers: { 'X-API-Key': 'jobboerse-jobsuche' } }).catch(() => null);
+  if (!res || !res.ok) return { error: res ? `HTTP ${res.status}` : 'network error (is the tab on www.arbeitsagentur.de?)' };
+  const j = await res.json();
+  const cards = (j.ergebnisliste ?? []).map((e) => {
+    const title = clean(e.stellenangebotsTitel);
+    return { url: 'https://www.arbeitsagentur.de/jobsuche/jobdetail/' + e.referenznummer, title, company: clean(e.firma),
+      location: [...new Set((e.stellenlokationen ?? []).map((l) => clean(l.adresse?.ort)).filter(Boolean))].join('; '),
+      posted: e.datumErsteVeroeffentlichung ?? e.veroeffentlichungszeitraum?.von ?? '',
+      // English postings usually tag the title (m/f/d), (f/m/x) or "all genders"; German ones use (m/w/d).
+      englishTag: /\b(?:m\/f|f\/m)\/(?:d|x|div)\b|all genders/i.test(title) };
+  });
+  return { total: j.maxErgebnisse ?? cards.length, page, next: page * 50 < (j.maxErgebnisse ?? 0), cards };
+})();
+```
+
+Arbeitsagentur language (up to 8 jobs; set `urls`; runs on www.arbeitsagentur.de):
+
+```js
+await (async () => {
+  const urls = ['https://www.arbeitsagentur.de/jobsuche/jobdetail/10001-1004156941-S'];
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const words = (s, list) => (s.toLowerCase().match(/[a-zäöüß]+/g) ?? []).filter((w) => list.includes(w)).length;
+  const out = [];
+  for (const url of urls) {
+    const res = await fetch(new URL(url).pathname).catch(() => null);
+    if (!res || !res.ok) { out.push({ url, missing: res ? `HTTP ${res.status}` : 'network error' }); continue; }
+    const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+    let job = null;
+    try { job = JSON.parse(doc.querySelector('#jsonld-schema-jobdetail')?.textContent ?? 'null'); } catch {}
+    if (!job?.description) { out.push({ url, missing: 'no job on this page' }); continue; }
+    const d = job.description;
+    // Count common German and English words to tell the posting's language.
+    const de = words(d, ['und', 'der', 'die', 'das', 'mit', 'für', 'wir', 'sie', 'du', 'ihre', 'deine', 'eine', 'von', 'zu', 'bei', 'auf']);
+    const en = words(d, ['and', 'the', 'with', 'for', 'we', 'you', 'your', 'our', 'to', 'of', 'a']);
+    out.push({ url, lang: de > en ? 'de' : 'en',
+      signals: ['visa', 'sponsor', 'relocation', 'blue card', 'blaue karte', 'umzug', 'deutschkenntnisse', 'german', 'english', 'englisch'].filter((k) => d.toLowerCase().includes(k)) });
+    await sleep(1000 + Math.random() * 1000);
+  }
+  return out;
+})();
+```
+
+Never save a job that came back `missing` or with empty `descriptionParts`. If the cards snippet returns an
+`error`, or no cards for `Software Engineer` this week (normally 100+), the BA changed its API: stop and say in
+`stopped` that the Arbeitsagentur snippets need updating.
+
+## MyCareersFuture
+
+Singapore's government job portal (Workforce Singapore). Employers who want to hire a foreigner on an
+Employment Pass must first advertise the job here for 14 days and consider locals fairly (the Fair
+Consideration Framework). So many jobs here do hire foreigners, but locals come first, and many postings say
+"no visa sponsorship". The site has no visa filter. Searching and reading need no account. Applying on the site
+needs Singpass, which people living abroad don't have, so the user will apply on the employer's own site. One
+agent and one tab. It covers Singapore (SG) only.
+
+1. **Search.** Navigate your tab to `https://www.mycareersfuture.gov.sg/`. For each keyword, run the
+   **MyCareersFuture cards** snippet with `search` = the keyword, `days` = posted within in days (today 1,
+   this week 7, this month 30), and `page = 0`. It asks the site's own API, newest first, and returns up to 50
+   cards from within `days` (url, title, company, recruiter, area, posted, level, type, salary, locals). Read
+   the next page (`page = 1, 2`) only while `next` is true. Matching is loose ("Backend Engineer" also finds
+   "Python Developer"), so the shortlist does the real matching on titles.
+2. **Shortlist from the cards** with the Shortlist rules, plus:
+   - Drop cards with `locals` set when Singapore has `needsVisa: true`. Those jobs use government schemes
+     (e.g. Career Conversion Programme) that are for Singapore citizens and PRs only.
+   - Drop `overseas` cards.
+   - Drop the level `Senior Management`, and `Middle Management` / `Manager` when `yearsExperience` is under 5.
+   - When the same company posts the same title twice with different salary bands (TikTok does), keep the one
+     whose band fits the user's level.
+   - Recruiter postings (company like Recruit Express, Adecco, or a `recruiter` set) are fine when the
+     description names the kind of employer. Drop them when nothing about the employer is known.
+3. **Read each shortlisted job** with the **MyCareersFuture job** snippet (set `urls` to the cards' `url`, at
+   most 3 per call). It reads the job from the API, so the tab doesn't move.
+   - Judge experience by `minYears` and the text.
+   - When Singapore has `needsVisa: true`, the Visa fit rule applies to the text: "do not require
+     sponsorship", "authorized to work in Singapore", "Singaporeans only", "Singapore Citizens / PR" all mean
+     skip.
+   - A job with `locals` set is skipped the same way.
+   - A monthly salary far below the user's level is a soft "watch out": EP holders must meet a minimum salary.
+4. **Save each fit** as Saving a job says:
+   - `url` exactly as the snippet returns it.
+   - `location` = `Singapore`, plus the card's `area` when it is a region (e.g. `Central, Singapore`).
+   - In the note, add: "Apply on the employer's site: applying on MyCareersFuture needs Singpass."
+   - Add "Re-advertised" when `firstPosted` is earlier than `posted`.
+
+**Limits.** At most 3 search pages per keyword and about 15 jobs read in total. The job snippet already pauses
+1.5–3 seconds between jobs; wait a few seconds between snippet calls. The API now and then answers 504: both
+snippets retry by themselves.
+
+MyCareersFuture cards (one search page; set `search`, `days`, `page`; runs on www.mycareersfuture.gov.sg):
+
+```js
+await (async () => {
+  const search = 'AI Engineer', days = 7, page = 0;
+  const limit = 50;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
+  // The API sometimes answers 502/504 or 429: try up to 4 times, waiting 2, 4 and 8 seconds.
+  let res, why = '';
+  for (let t = 0; t < 4; t++) {
+    if (t) await sleep(2000 * 2 ** (t - 1));
+    res = await fetch(`https://api.mycareersfuture.gov.sg/v2/search?limit=${limit}&page=${page}`, { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ search, sortBy: ['new_posting_date'] }) }).catch(() => null);
+    if (res?.ok) break;
+    why = res ? `HTTP ${res.status}` : 'network error';
+    if (res && res.status < 500 && res.status !== 429) break;
+  }
+  if (!res?.ok) return { error: why };
+  const j = await res.json();
+  const since = new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
+  const all = (j.results ?? []).map((x) => {
+    const m = x.metadata ?? {};
+    return {
+      url: (m.jobDetailsUrl ?? '').split(/[?#]/)[0], title: clean(x.title),
+      // A recruiter posting for a client names the client in hiringCompany, unless it hides it.
+      company: (!m.isHideHiringEmployerName && clean(x.hiringCompany?.name)) || clean(x.postedCompany?.name),
+      recruiter: m.isPostedOnBehalf ? clean(x.postedCompany?.name) : '',
+      overseas: !!x.address?.isOverseas,
+      area: [...new Set((x.address?.districts ?? []).map((d) => d.region).filter(Boolean))].join(', '),
+      posted: m.newPostingDate ?? '', level: (x.positionLevels ?? []).map((p) => p.position).join(', '),
+      type: (x.employmentTypes ?? []).map((e) => e.employmentType).join(', '),
+      salary: x.salary && !m.isHideSalary ? `${x.salary.minimum}-${x.salary.maximum} SGD ${x.salary.type?.salaryType ?? ''}`.trim() : '',
+      // Government schemes such as the Career Conversion Programme are for Singapore citizens and PRs only.
+      locals: (x.schemes ?? []).map((s) => s.scheme?.scheme).filter(Boolean).join(', '),
+    };
+  });
+  // Newest first, so the page ends once cards are older than `days`.
+  const cards = all.filter((c) => c.url && c.posted >= since);
+  return { total: j.total ?? 0, page, next: cards.length === all.length && (page + 1) * limit < (j.total ?? 0), cards };
+})();
+```
+
+MyCareersFuture job (up to 3 jobs; set `urls`; runs on www.mycareersfuture.gov.sg):
+
+```js
+await (async () => {
+  const urls = ['https://www.mycareersfuture.gov.sg/job/information-technology/backend-engineer-h2-games-688958e4241ba0a6998ee25195d530bb'];
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
+  const toText = (html) => {
+    let out = '';
+    const walk = (n) => {
+      if (n.nodeType === 3) { out += n.nodeValue; return; }
+      if (n.nodeType !== 1 || /^(SCRIPT|STYLE)$/.test(n.nodeName)) return;
+      const block = /^(P|DIV|LI|UL|OL|BR|H[1-6]|SECTION|TABLE|TR)$/.test(n.nodeName);
+      if (block) out += '\n';
+      if (n.nodeName === 'LI') out += '• ';
+      n.childNodes.forEach(walk);
+      if (block) out += '\n';
+    };
+    walk(new DOMParser().parseFromString(html, 'text/html').body);
+    return out.split('\n').map((l) => l.replace(/[ \t ]+/g, ' ').trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  };
+  // The API sometimes answers 502/504 or 429: try up to 3 times, waiting 2 and 4 seconds.
+  const get = async (url) => {
+    let why = '';
+    for (let t = 0; t < 3; t++) {
+      if (t) await sleep(2000 * t);
+      const res = await fetch(url).catch(() => null);
+      if (res?.ok) return { job: await res.json() };
+      why = res ? `HTTP ${res.status}` : 'network error';
+      if (res && res.status < 500 && res.status !== 429) break;
+    }
+    return { why };
+  };
+  const out = [];
+  for (const url of urls) {
+    // The job's id is the 32 hex characters at the end of its URL.
+    const id = url.split(/[?#]/)[0].match(/([0-9a-f]{32})\/?$/)?.[1];
+    if (!id) { out.push({ url, missing: 'no job id in this URL' }); continue; }
+    const { job, why } = await get(`https://api.mycareersfuture.gov.sg/v2/jobs/${id}`);
+    if (!job) { out.push({ url, missing: why === 'HTTP 404' ? 'job removed' : why }); continue; }
+    const m = job.metadata ?? {};
+    const description = toText(job.description || '');
+    out.push({
+      url: (m.jobDetailsUrl || url).split(/[?#]/)[0], title: clean(job.title),
+      company: (!m.isHideHiringEmployerName && clean(job.hiringCompany?.name)) || clean(job.postedCompany?.name),
+      recruiter: m.isPostedOnBehalf ? clean(job.postedCompany?.name) : '',
+      location: job.address?.isOverseas ? clean(`${job.address.overseasCountry ?? ''} (overseas)`) : 'Singapore',
+      // "Open", or "Re-open" for a job advertised again; "Closed" once filled.
+      status: job.status?.jobStatus ?? '', posted: m.newPostingDate ?? '', firstPosted: m.originalPostingDate ?? '', expires: m.expiryDate ?? '',
+      minYears: job.minimumYearsExperience ?? null, level: (job.positionLevels ?? []).map((p) => p.position).join(', '),
+      type: (job.employmentTypes ?? []).map((e) => e.employmentType).join(', '),
+      salary: job.salary && !m.isHideSalary ? `${job.salary.minimum}-${job.salary.maximum} SGD ${job.salary.type?.salaryType ?? ''}`.trim() : '',
+      // Government schemes such as the Career Conversion Programme are for Singapore citizens and PRs only.
+      locals: (job.schemes ?? []).map((s) => s.scheme?.scheme).filter(Boolean).join(', '),
+      skills: (job.skills ?? []).map((s) => s.skill).slice(0, 20).join(', '),
+      // The browser tool cuts any string longer than ~1500 characters, so the text comes back in parts.
+      descriptionParts: description.match(/[\s\S]{1,1000}/g) ?? [],
+    });
+    await sleep(1500 + Math.random() * 1500);
+  }
+  return out;
+})();
+```
+
+Never save a job that came back `missing`, with empty `descriptionParts`, or with a `status` that is neither
+`Open` nor `Re-open`. If the cards snippet returns an `error` after its retries, or no cards for a keyword the
+site's own search box finds jobs for, stop and say so in `stopped`: the API is down or MyCareersFuture
+changed, and the snippets need updating.
+
+## Sponsored Jobs UK
+
+UK jobs from employers on the Home Office register of licensed visa sponsors (big tech, AI labs, fintech,
+universities, NHS). It is an index: its own job pages have no real description, so the **SponsoredJobs job**
+snippet reads each job from the employer's job board (Greenhouse, Ashby or Lever). Every employer here holds a
+sponsor licence. That is a keep signal for the United Kingdom when it has `needsVisa: true`, but not a promise
+for the role, so the Fit rules still apply to the description. United Kingdom only. One agent and one tab.
+
+1. **Search.** Navigate your tab to `https://sponsoredjobs.uk/jobs` and run the **SponsoredJobs cards** snippet
+   once per keyword: up to 50 cards per page, newest first (url, title, company, brand, location, city, posted,
+   routes, ats, board, atsId). The search matches a phrase in the title, so use short phrases from the profile
+   titles (`software engineer`, `backend`, `AI engineer`, `machine learning`, `full stack`), not whole titles. A
+   bare `AI` matches any title containing those two letters. Read the next page (`page` + 1) while `next` is true
+   and the last card's `posted` is still inside the posted-within window. The site has no date filter, so this
+   is how you stop.
+2. **Shortlist from the cards** with the Shortlist rules, plus these:
+   - Drop cards whose `location` names no UK place (e.g. `Cambridge, MA`). Keep lists that include the United
+     Kingdom.
+   - Drop academic posts (Lecturer, Research Fellow, PhD) unless the profile titles are academic.
+   - Drop `ats` other than `greenhouse`, `ashby`, `lever`, `jobsacuk` (the description can't be read).
+   - Read only one copy of a job posted in several cities (same title and company), and say the other cities
+     in the note.
+   - Already tracked: `company` is the legal name (`Elasticsearch Limited`), so check `list_jobs` with `brand`
+     (`elastic`) too.
+3. **Read each shortlisted job** with the **SponsoredJobs job** snippet (set `jobs` to the cards' `{ url, ats,
+   board, atsId }`, at most 3 per call), in your tab on sponsoredjobs.uk. For `jobsacuk` cards the snippet
+   returns `missing: "open https://www.jobs.ac.uk/job/<id> ..."`: navigate your tab there, run the **Site job**
+   snippet (Arbeitnow section) with `urls` = that address, then navigate back to `https://sponsoredjobs.uk/jobs`.
+   `missing: "HTTP 404"` means the job closed or the employer's board has another name: skip it with reason
+   `could not read the description`. Check the description for "no visa sponsorship" and "right to work in
+   the UK" wording, as the Fit rules say.
+4. **Save each fit** as Saving a job says:
+   - `url` = the card's `url` exactly (`https://sponsoredjobs.uk/jobs/<slug>`).
+   - `company` = the card's `company`.
+   - `location` = the snippet's `location` when it is a UK place, else the card's `city` + `, United Kingdom`
+     (`London, United Kingdom`).
+   - Add to the note: `Licensed UK sponsor (Home Office register): <routes>`.
+
+**Limits.** At most 3 pages per keyword and about 15 jobs read per run. The job snippet pauses 1.5–3 seconds
+between jobs; wait a few seconds between snippet calls.
+
+SponsoredJobs cards (one search page; set `q`, `page`; runs on sponsoredjobs.uk):
+
+```js
+await (async () => {
+  const q = 'software engineer', page = 1;
+  const res = await fetch('/jobs/search?' + new URLSearchParams({ q, page })).catch(() => null);
+  if (!res || !res.ok) return { error: res ? `HTTP ${res.status}` : 'network error' };
+  const j = await res.json();
+  // Where the job is really described: the employer's job board and the job's id there.
+  const board = (x) => {
+    const u = new URL(x.url);
+    if (x.source === 'greenhouse') return /(^|\.)greenhouse\.io$/.test(u.hostname) ? u.pathname.split('/')[1] : x.companySlug;
+    if (x.source === 'lever' || x.source === 'ashby') return u.pathname.split('/')[1];
+    return '';
+  };
+  const cards = (j.jobs ?? []).map((x) => ({
+    url: `https://sponsoredjobs.uk/jobs/${x.slug}`, title: x.title, company: x.company, brand: x.companySlug, location: x.location,
+    city: x.city, posted: String(x.publishedAt ?? '').slice(0, 10), routes: (x.routes ?? []).join(', '),
+    ats: x.source, board: board(x), atsId: String(x.sourceId ?? ''),
+  }));
+  return { total: j.total ?? cards.length, page, next: page * 50 < (j.total ?? 0), cards };
+})();
+```
+
+SponsoredJobs job (up to 3 jobs; set `jobs` from the cards; runs on sponsoredjobs.uk):
+
+```js
+await (async () => {
+  const jobs = [{ url: 'https://sponsoredjobs.uk/jobs/trust-tech-software-engineer-ii-at-trustpilot-london', ats: 'greenhouse', board: 'trustpilot', atsId: '8402143' }];
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
+  const toText = (html) => {
+    let out = '';
+    const walk = (n) => {
+      if (n.nodeType === 3) { out += n.nodeValue; return; }
+      if (n.nodeType !== 1 || /^(SCRIPT|STYLE)$/.test(n.nodeName)) return;
+      const block = /^(P|DIV|LI|UL|OL|BR|H[1-6]|SECTION|TABLE|TR)$/.test(n.nodeName);
+      if (block) out += '\n';
+      if (n.nodeName === 'LI') out += '• ';
+      n.childNodes.forEach(walk);
+      if (block) out += '\n';
+    };
+    walk(new DOMParser().parseFromString(html, 'text/html').body);
+    return out.split('\n').map((l) => l.replace(/[ \t ]+/g, ' ').trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  };
+  // The employers' job-board APIs answer pages on other sites (CORS), so this runs from sponsoredjobs.uk.
+  const getJson = async (u) => { const r = await fetch(u).catch(() => null); return r && r.ok ? r.json() : { httpError: r ? `HTTP ${r.status}` : 'network error' }; };
+  const ashbyBoards = {};
+  const out = [];
+  for (const { url, ats, board, atsId } of jobs) {
+    let title = '', location = '', html = '', missing = '';
+    if (ats === 'greenhouse') {
+      const j = await getJson(`https://boards-api.greenhouse.io/v1/boards/${board}/jobs/${atsId}`);
+      if (j.httpError) missing = j.httpError;
+      // Greenhouse sends the description as escaped HTML.
+      else { title = j.title; location = j.location?.name ?? ''; html = new DOMParser().parseFromString(j.content ?? '', 'text/html').documentElement.textContent; }
+    } else if (ats === 'lever') {
+      const j = await getJson(`https://api.lever.co/v0/postings/${board}/${atsId}`);
+      if (j.httpError) missing = j.httpError;
+      else { title = j.text; location = j.categories?.allLocations?.join('; ') || j.categories?.location || '';
+        html = [j.description, ...(j.lists ?? []).map((l) => `<h3>${l.text}</h3><ul>${l.content}</ul>`), j.additional].filter(Boolean).join(''); }
+    } else if (ats === 'ashby') {
+      // Ashby only lists a whole company board, so fetch it once per company.
+      ashbyBoards[board] ??= await getJson(`https://api.ashbyhq.com/posting-api/job-board/${board}`);
+      const b = ashbyBoards[board], j = (b.jobs ?? []).find((x) => x.id === atsId);
+      if (b.httpError) missing = b.httpError; else if (!j) missing = 'HTTP 404';
+      else { title = j.title; location = [j.location, ...(j.secondaryLocations ?? []).map((l) => l.location)].filter(Boolean).join('; '); html = j.descriptionHtml ?? ''; }
+    } else if (ats === 'jobsacuk') missing = `open https://www.jobs.ac.uk/job/${atsId} and use the Site job snippet`;
+    else missing = 'open the job page and follow its Apply link';
+    if (missing) { out.push({ url, missing }); continue; }
+    const description = toText(html);
+    // The browser tool cuts any string longer than ~1500 characters, so the text comes back in parts.
+    out.push({ url, title: clean(title), location: clean(location), descriptionParts: description.match(/[\s\S]{1,1000}/g) ?? [] });
+    await sleep(1500 + Math.random() * 1500);
+  }
+  return out;
+})();
+```
+
+Never save a job that came back `missing` or with empty `descriptionParts`. If the cards snippet returns an
+`error`, or no cards for `software engineer`, the site changed: stop and say in `stopped` that the Sponsored
+Jobs UK snippets need updating.
+
+## Landing.jobs
+
+A small European tech job board, almost all in Portugal (Lisbon, Porto), with a few remote jobs and the odd
+job elsewhere (Poland). About 60 jobs on the whole board, so read every recent card in the country rather
+than searching word by word. It has "Visa support" and "Relocation support" filters, but on 2026-12-15 no live
+job used them. Some postings are in Portuguese. One agent and one tab.
+
+1. **Search.** Navigate your tab to `https://landing.jobs/jobs` and, for each target country it covers, run
+   the **Landing.jobs cards** snippet with `country` = the country's ISO code (`PT`, `PL`) and `posted` from
+   Inputs (`7`, `15`, `30` or `60` days; use the smallest that covers the date range). Leave `search` empty.
+   It returns up to 50 cards, newest first (url, title, company, location, remote, level, years, posted).
+   - If `more` is true (more than 50 results), run it again once per profile title word (`search` =
+     `Python`, `Backend`, `AI`...). The site's word search matches the whole posting, not just the title.
+   - In a country with `needsVisa: true`, run it once more with `visa = true` and once with
+     `relocation = true`, and keep any job they return as a strong signal. `0` is the usual answer: the
+     filters work, but few or no jobs use them.
+   - The site cannot sort by date; the snippet sorts by `posted` itself.
+2. **Shortlist from the cards** with the Shortlist rules, plus: drop "Senior Code Cracker" and any other job
+   from the company `Landing.Jobs` itself (a talent-pool ad shown in every country, not a job); drop cards
+   whose `years` start above `yearsExperience + 2`; for `remote` cards, read the job and apply the Location
+   fit rule to its `remoteFrom`. Consultancies (e.g. "We are META", Damia) post for unnamed clients: keep
+   them if the role fits.
+3. **Read each shortlisted job** with the **Site job** snippet (it is in the Arbeitnow section; set `urls`, at
+   most 3 per call), run in your tab while it is on landing.jobs. The job's text is the only visa or
+   relocation signal: look for "visa", "relocation", "work permit", "EU citizenship". A posting in
+   Portuguese means Portuguese is required (Language fit rule).
+4. **Save each fit** as Saving a job says, with `url` exactly as returned and `location` = the card's
+   `location` when it names a city (e.g. `Lisbon, Portugal`), otherwise the Site job's `location`
+   (e.g. `Porto, PT`; for a "Multiple Locations" card it is the first office), or `Remote (Portugal)` for a
+   remote job.
+
+**Limits.** At most 6 cards calls per country and about 10 jobs read per country (the whole board is small).
+The Site job snippet pauses 1.5–3 seconds between jobs; wait a few seconds between snippet calls. Use only
+`/jobs?...` and job pages: robots.txt disallows `/api/` and `/jobs/search` (the page's own "load more"),
+so never fetch those.
+
+Landing.jobs cards (one search, first 50 results; set `country`, `search`, `posted`, `visa`, `relocation`;
+runs on landing.jobs):
+
+```js
+await (async () => {
+  const country = 'PT', search = '', posted = '30', visa = false, relocation = false;
+  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
+  const params = new URLSearchParams({ country });
+  if (search) params.set('query', search);
+  if (posted) params.set('posted', posted); // 7, 15, 30 or 60 days; '' = any time
+  if (visa) params.set('visa_support', 'true');
+  if (relocation) params.set('relocation', 'true');
+  // /jobs renders its first 50 results into the page as JSON (robots.txt disallows /jobs/search and /api/).
+  const res = await fetch('/jobs?' + params).catch(() => null);
+  if (!res || !res.ok) return { error: res ? `HTTP ${res.status}` : 'network error' };
+  const el = new DOMParser().parseFromString(await res.text(), 'text/html').getElementById('initial-search-results');
+  if (!el) return { error: 'no search results data on the page' };
+  const j = JSON.parse(el.textContent);
+  const cards = (j.offers ?? []).map((o) => ({
+    url: String(o.url ?? '').split(/[?#]/)[0], title: clean(o.title), company: clean(o.display_company_name || o.company_name),
+    location: clean(o.location) || (o.global_remote ? 'Remote (anywhere)' : o.remote ? 'Remote' : ''),
+    remote: !!o.remote, level: clean(o.experience_level), years: [o.experience_min, o.experience_max].filter((x) => x != null).join('-'),
+    posted: String(o.published_at ?? '').slice(0, 10),
+  })).filter((c) => c.url && c.title).sort((a, b) => b.posted.localeCompare(a.posted)); // the site has no newest-first sort
+  const total = Number(String(j.criteria ?? '').match(/\d+/)?.[0] ?? cards.length);
+  return { total, shown: cards.length, more: total > cards.length, cards };
+})();
+```
+
+Never save a job that came back `missing` or with empty `descriptionParts`. If the cards snippet returns an
+`error`, or `total: 0` with no filters while the page shows jobs, the site changed: stop and say in `stopped`
+that the Landing.jobs snippets need updating.
