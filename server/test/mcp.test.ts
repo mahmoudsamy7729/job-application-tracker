@@ -34,11 +34,11 @@ const call = async (client: Client, name: string, args: Record<string, unknown> 
   (await client.callTool({ name, arguments: args })) as ToolResult;
 const json = (r: ToolResult) => JSON.parse(r.content[0]!.text);
 
-test('lists the seventeen tools', () => withClient(async (client) => {
+test('lists the eighteen tools', () => withClient(async (client) => {
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map((t) => t.name).sort(), [
     'add_note', 'find_jobs_for_email', 'finish_setup', 'get_base_cv', 'get_job', 'get_search_settings', 'get_setup_status', 'import_cv_pdf', 'list_jobs', 'save_job', 'save_rating',
-    'save_tailored_cv', 'set_base_cv', 'set_profile', 'set_target_countries', 'set_visa_needs', 'update_status',
+    'save_tailored_cv', 'set_base_cv', 'set_profile', 'set_site_countries', 'set_target_countries', 'set_visa_needs', 'update_status',
   ]);
   for (const t of tools) assert.ok(t.description && t.description.length > 20, `${t.name} needs a description`);
 }));
@@ -348,4 +348,36 @@ test('finish_setup marks setup done and records gmail when connected', () => wit
   assert.equal(repo.getSetupState().seen.gmailConfirmed, true);
   assert.equal(json(res).setupDone, true);
   assert.doesNotMatch(json(res).left.join('\n'), /Gmail/);
+}));
+
+test('get_search_settings lists the countries each site searches', () => withClient(async (client, repo) => {
+  repo.setTargetCountries(['NL', 'DE']);
+  const { sites } = json(await call(client, 'get_search_settings'));
+  assert.deepEqual(sites.map((s: { id: string }) => s.id), ['linkedin', 'google', 'arbeitnow', 'relocate.me']);
+  assert.deepEqual(sites[0], { id: 'linkedin', name: 'LinkedIn', countries: ['NL', 'DE'], notCovered: [], off: [] });
+  assert.deepEqual(sites[2], { id: 'arbeitnow', name: 'Arbeitnow', countries: ['DE'], notCovered: ['NL'], off: [] });
+}));
+
+test("set_site_countries saves the user's choice per site", () => withClient(async (client, repo) => {
+  repo.setTargetCountries(['NL', 'DE']);
+  repo.setSiteCountriesOff({ linkedin: ['NL'] });
+  const res = await call(client, 'set_site_countries', { sites: { google: ['NL'] }, confirmedByUser: true });
+  assert.equal(res.isError, undefined);
+  const google = json(res).sites.find((s: { id: string }) => s.id === 'google');
+  assert.deepEqual(google.countries, ['NL']);
+  assert.deepEqual(google.off, ['DE']);
+  assert.deepEqual(repo.getSiteCountriesOff().linkedin, ['NL']);
+}));
+
+test('set_site_countries refuses without the user and bad codes', () => withClient(async (client, repo) => {
+  repo.setTargetCountries(['NL', 'DE']);
+  for (const args of [
+    { sites: { google: ['NL'] } },
+    { sites: { arbeitnow: ['NL'] }, confirmedByUser: true },
+    { sites: { indeed: ['NL'] }, confirmedByUser: true },
+    { sites: { google: ['EE'] }, confirmedByUser: true },
+  ]) {
+    assert.equal((await call(client, 'set_site_countries', args)).isError, true, JSON.stringify(args));
+  }
+  assert.deepEqual(repo.getSiteCountriesOff().google, []);
 }));
