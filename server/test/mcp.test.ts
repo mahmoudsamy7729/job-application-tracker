@@ -353,7 +353,7 @@ test('finish_setup marks setup done and records gmail when connected', () => wit
 test('get_search_settings lists the countries each site searches', () => withClient(async (client, repo) => {
   repo.setTargetCountries(['NL', 'DE']);
   const { sites } = json(await call(client, 'get_search_settings'));
-  assert.deepEqual(sites.map((s: { id: string }) => s.id), ['linkedin', 'google', 'arbeitnow', 'relocate.me']);
+  assert.deepEqual(sites.map((s: { id: string }) => s.id), ['linkedin', 'google', 'arbeitnow', 'relocate.me', 'hn', 'workable', 'arbeitsagentur', 'mycareersfuture', 'sponsoredjobs.uk', 'landing.jobs', 'dice']);
   assert.deepEqual(sites[0], { id: 'linkedin', name: 'LinkedIn', countries: ['NL', 'DE'], notCovered: [], off: [], covers: 'all' });
   assert.deepEqual(sites[2], { id: 'arbeitnow', name: 'Arbeitnow', countries: ['DE'], notCovered: ['NL'], off: [], covers: ['DE', 'GB', 'FR', 'CH'] });
 }));
