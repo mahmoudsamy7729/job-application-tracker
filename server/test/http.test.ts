@@ -314,7 +314,7 @@ test('PUT /api/settings/limits rejects bad input and other sites', () => withSer
 
 test('GET /api/settings lists the sites', () => withServer(async (base) => {
   const { sites } = await (await fetch(`${base}/api/settings`)).json();
-  assert.deepEqual(sites.map((s: { id: string }) => s.id), ['linkedin', 'google', 'arbeitnow', 'relocate.me']);
+  assert.deepEqual(sites.map((s: { id: string }) => s.id), ['linkedin', 'google', 'arbeitnow', 'relocate.me', 'hn', 'workable', 'arbeitsagentur', 'mycareersfuture', 'sponsoredjobs.uk', 'landing.jobs']);
   assert.deepEqual(sites[2], { id: 'arbeitnow', name: 'Arbeitnow', covers: ['DE', 'GB', 'FR', 'CH'], off: [] });
   assert.ok(sites.every((s: { off: string[] }) => s.off.length === 0));
 }));

@@ -492,7 +492,7 @@ test('a malformed stored search limit falls back to its default', () => {
 
 test('getSiteCountriesOff starts with every site on', () => {
   const { repo } = setup();
-  assert.deepEqual(repo.getSiteCountriesOff(), { linkedin: [], google: [], arbeitnow: [], 'relocate.me': [] });
+  assert.deepEqual(repo.getSiteCountriesOff(), { linkedin: [], google: [], arbeitnow: [], 'relocate.me': [], hn: [], workable: [], arbeitsagentur: [], mycareersfuture: [], 'sponsoredjobs.uk': [], 'landing.jobs': [] });
 });
 
 test('getSiteCountries splits targets by coverage and choice', () => {
@@ -529,5 +529,17 @@ test('stored off-lists drop unknown sites and codes', () => {
   const db = openDb(':memory:');
   db.prepare("INSERT INTO settings (key, value) VALUES ('site_countries_off', ?)").run(JSON.stringify({ linkedin: ['DE', 'XX', 7], indeed: ['NL'] }));
   const repo = createJobsRepo(db);
-  assert.deepEqual(repo.getSiteCountriesOff(), { linkedin: ['DE'], google: [], arbeitnow: [], 'relocate.me': [] });
+  assert.deepEqual(repo.getSiteCountriesOff(), { linkedin: ['DE'], google: [], arbeitnow: [], 'relocate.me': [], hn: [], workable: [], arbeitsagentur: [], mycareersfuture: [], 'sponsoredjobs.uk': [], 'landing.jobs': [] });
+});
+
+test('the new job sites cover the countries they have jobs in', () => {
+  const { repo } = setup();
+  repo.setTargetCountries(['NL', 'DE', 'GB', 'SG', 'PT']);
+  const byId = Object.fromEntries(repo.getSiteCountries().map((s) => [s.id, s.countries]));
+  assert.deepEqual(byId.hn, ['NL', 'DE', 'GB', 'PT', 'SG']);
+  assert.deepEqual(byId.workable, ['NL', 'DE', 'GB', 'PT', 'SG']);
+  assert.deepEqual(byId.arbeitsagentur, ['DE']);
+  assert.deepEqual(byId.mycareersfuture, ['SG']);
+  assert.deepEqual(byId['sponsoredjobs.uk'], ['GB']);
+  assert.deepEqual(byId['landing.jobs'], ['PT']);
 });

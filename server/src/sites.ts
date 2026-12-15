@@ -10,6 +10,12 @@ export const SITES: readonly Site[] = [
   { id: 'google', name: 'Google Careers', covers: 'all' },
   { id: 'arbeitnow', name: 'Arbeitnow', covers: ['DE', 'GB', 'FR', 'CH'] },
   { id: 'relocate.me', name: 'Relocate.me', covers: 'all' },
+  { id: 'hn', name: 'Hacker News', covers: 'all' },
+  { id: 'workable', name: 'Workable', covers: 'all' },
+  { id: 'arbeitsagentur', name: 'Arbeitsagentur', covers: ['DE'] },
+  { id: 'mycareersfuture', name: 'MyCareersFuture', covers: ['SG'] },
+  { id: 'sponsoredjobs.uk', name: 'Sponsored Jobs UK', covers: ['GB'] },
+  { id: 'landing.jobs', name: 'Landing.jobs', covers: ['PT', 'PL'] },
 ];
 
 /** Whether the site has jobs in the country with this code. */
