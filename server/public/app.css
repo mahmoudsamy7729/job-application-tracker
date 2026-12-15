@@ -260,3 +260,9 @@ details summary { cursor: pointer; font-weight: 500; color: var(--brand); }
 .cv-versions summary { cursor: pointer; color: var(--brand); font-weight: 500; }
 .cv-versions ul { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .cv-versions li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.site-grid-wrap { overflow-x: auto; margin: 12px 0; }
+.site-grid { border-collapse: collapse; font-size: 14px; }
+.site-grid th, .site-grid td { padding: 8px 12px; border-bottom: 1px solid var(--border); text-align: center; white-space: nowrap; }
+.site-grid th[scope="row"], .site-grid thead th:first-child { text-align: left; }
+.site-grid thead th { font-weight: 600; color: var(--muted); }
+.site-grid input[type="checkbox"] { width: 16px; height: 16px; cursor: pointer; }

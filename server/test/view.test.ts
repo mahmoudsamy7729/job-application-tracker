@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   STATUS_ORDER, statusLabel, countByStatus, filterJobs, sortJobs, relativeTime, formatDate, eventSummary, lastUpdate, timeline,
-  connectionStatus, cleanList, profilePatch, searchCountries, matchBand, decisionLabel,
+  connectionStatus, cleanList, profilePatch, searchCountries, matchBand, decisionLabel, siteGrid,
 } from '../public/view.js';
 
 type J = Parameters<typeof countByStatus>[0][number];
@@ -171,4 +171,29 @@ test('best-match sort puts the highest score first and unrated jobs last', () =>
   const highNew = rated(90, '2026-12-05T00:00:00Z');
   const unratedOld = job({ createdAt: '2026-11-01T00:00:00Z' });
   assert.deepEqual(sortJobs([unratedNew, low, highOld, unratedOld, highNew], 'match'), [highNew, highOld, low, unratedNew, unratedOld]);
+});
+
+const gridCountries = [
+  { code: 'NL', name: 'Netherlands', selected: true },
+  { code: 'IE', name: 'Ireland', selected: false },
+  { code: 'DE', name: 'Germany', selected: true },
+];
+const gridSites = [
+  { id: 'google', name: 'Google Careers', covers: 'all' as const, off: ['DE'] },
+  { id: 'arbeitnow', name: 'Arbeitnow', covers: ['DE', 'GB'], off: [] },
+];
+
+test('siteGrid marks covered and turned-off cells', () => {
+  const grid = siteGrid(gridSites, gridCountries);
+  assert.deepEqual(grid.columns, [{ code: 'NL', name: 'Netherlands' }, { code: 'DE', name: 'Germany' }]);
+  assert.deepEqual(grid.rows, [
+    { id: 'google', name: 'Google Careers', cells: [{ code: 'NL', covered: true, on: true }, { code: 'DE', covered: true, on: false }] },
+    { id: 'arbeitnow', name: 'Arbeitnow', cells: [{ code: 'NL', covered: false, on: false }, { code: 'DE', covered: true, on: true }] },
+  ]);
+});
+
+test('siteGrid with no countries has no columns', () => {
+  const grid = siteGrid(gridSites, gridCountries.map((c) => ({ ...c, selected: false })));
+  assert.deepEqual(grid.columns, []);
+  assert.ok(grid.rows.every((r) => r.cells.length === 0));
 });
