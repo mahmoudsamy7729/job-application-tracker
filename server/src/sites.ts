@@ -16,6 +16,7 @@ export const SITES: readonly Site[] = [
   { id: 'mycareersfuture', name: 'MyCareersFuture', covers: ['SG'] },
   { id: 'sponsoredjobs.uk', name: 'Sponsored Jobs UK', covers: ['GB'] },
   { id: 'landing.jobs', name: 'Landing.jobs', covers: ['PT', 'PL'] },
+  { id: 'dice', name: 'Dice', covers: ['US'] },
 ];
 
 /** Whether the site has jobs in the country with this code. */
