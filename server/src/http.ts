@@ -6,6 +6,7 @@ import { type JobsRepo, NotFoundError, ValidationError } from './jobs.ts';
 import { isStatus } from './status.ts';
 import { createMcpServer } from './mcp.ts';
 import { COUNTRIES } from './countries.ts';
+import { SITES } from './sites.ts';
 import { CV_PDF_MAX, CV_PDF_NAME, listTailoredCvs, storeBaseCvPdf } from './cv.ts';
 
 export type AppDeps = { repo: JobsRepo; cvDir: string; dataDir: string };
@@ -225,9 +226,11 @@ export function createApp(deps: AppDeps): express.Express {
   const settingsBody = () => {
     const selected = new Set(deps.repo.getTargetCountries());
     const visa = deps.repo.getVisaNeeds();
+    const off = deps.repo.getSiteCountriesOff();
     return {
       countries: COUNTRIES.map((c) => ({ ...c, selected: selected.has(c.code), needsVisa: visa[c.code] ?? true })),
       limits: deps.repo.getSearchLimits(),
+      sites: SITES.map((s) => ({ id: s.id, name: s.name, covers: s.covers, off: off[s.id] })),
     };
   };
   app.get('/api/settings', (_req, res) => {
@@ -250,6 +253,20 @@ export function createApp(deps: AppDeps): express.Express {
   app.put('/api/settings/limits', (req, res) => {
     try {
       deps.repo.setSearchLimits(req.body);
+    } catch (e) {
+      if (e instanceof ValidationError) {
+        res.status(400).json({ error: e.message });
+        return;
+      }
+      throw e;
+    }
+    res.json(settingsBody());
+  });
+
+  // Which of the target countries each job site searches: the boxes the user turned off.
+  app.put('/api/settings/sites', (req, res) => {
+    try {
+      deps.repo.setSiteCountriesOff(req.body?.off);
     } catch (e) {
       if (e instanceof ValidationError) {
         res.status(400).json({ error: e.message });

@@ -312,7 +312,35 @@ test('PUT /api/settings/limits rejects bad input and other sites', () => withSer
   assert.equal(repo.getSearchLimits().savePerCountry, 10);
 }));
 
-const send = (base: string, method: string, path: string, body?: unknown, origin?: string) =>
+test('GET /api/settings lists the sites', () => withServer(async (base) => {
+  const { sites } = await (await fetch(`${base}/api/settings`)).json();
+  assert.deepEqual(sites.map((s: { id: string }) => s.id), ['linkedin', 'google', 'arbeitnow', 'relocate.me']);
+  assert.deepEqual(sites[2], { id: 'arbeitnow', name: 'Arbeitnow', covers: ['DE', 'GB', 'FR', 'CH'], off: [] });
+  assert.ok(sites.every((s: { off: string[] }) => s.off.length === 0));
+}));
+
+const putSites = (base: string, body: unknown, origin = base) => fetch(`${base}/api/settings/sites`, {
+  method: 'PUT', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify(body),
+});
+
+test('PUT /api/settings/sites saves the boxes turned off', () => withServer(async (base, repo) => {
+  const res = await putSites(base, { off: { google: ['EE'] } });
+  assert.equal(res.status, 200);
+  assert.deepEqual((await res.json()).sites[1].off, ['EE']);
+  assert.deepEqual(repo.getSiteCountriesOff().google, ['EE']);
+}));
+
+test('PUT /api/settings/sites rejects bad input and other sites', () => withServer(async (base, repo) => {
+  for (const body of [{ off: 'x' }, { off: { indeed: [] } }, { off: { google: ['XX'] } }, {}]) {
+    const res = await putSites(base, body);
+    assert.equal(res.status, 400, JSON.stringify(body));
+    assert.equal(typeof (await res.json()).error, 'string');
+  }
+  assert.equal((await putSites(base, { off: { google: ['EE'] } }, 'https://evil.example')).status, 403);
+  assert.deepEqual(repo.getSiteCountriesOff().google, []);
+}));
+
+const send =(base: string, method: string, path: string, body?: unknown, origin?: string) =>
   fetch(`${base}${path}`, {
     method,
     headers: { 'content-type': 'application/json', origin: origin ?? base },
