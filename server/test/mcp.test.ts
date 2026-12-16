@@ -78,6 +78,14 @@ test('list_jobs omits descriptions and filters by status', () => withClient(asyn
   assert.equal(saved[0].description, undefined);
 }));
 
+test('list_jobs brief gives only what skipping tracked jobs needs', () => withClient(async (client, repo) => {
+  repo.upsert({ title: 'A', company: 'Acme', url: 'https://acme.com/j/1', description: 'x' });
+  repo.upsert({ title: 'B', company: 'Globex', url: 'https://globex.com/j/1', applied: false });
+  assert.deepEqual(json(await call(client, 'list_jobs', { brief: true, company: 'Globex' })), {
+    columns: ['id', 'title', 'company', 'status', 'url'], rows: [[2, 'B', 'Globex', 'saved', 'https://globex.com/j/1']],
+  });
+}));
+
 test('base CV tools', () => withClient(async (client) => {
   assert.match((await call(client, 'get_base_cv')).content[0]!.text, /No base CV saved yet/);
   await call(client, 'set_base_cv', { markdown: '# Me' });

@@ -1,27 +1,35 @@
 import { execFile } from 'node:child_process';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { COUNTRIES } from './countries.ts';
 import { normalizeUrl } from './url.ts';
 import type { JobsRepo } from './jobs.ts';
+import { signals, trimPosting } from './posting.ts';
 
 export const querySchema = {
   site: z.enum(['linkedin', 'indeed', 'glassdoor', 'bayt', 'ziprecruiter', 'google_jobs', 'hellowork', 'seek'])
     .describe('Google Jobs uses google_jobs. HelloWork covers FR. SEEK covers AU, NZ and SG (JobStreet).'),
   country: z.string().trim().length(2).toUpperCase(),
   title: z.string().trim().min(1).max(150),
-  limit: z.number().int().min(1).max(100).optional(),
+  limit: z.number().int().min(1).max(100).optional().describe('Default 15.'),
   fetchDescription: z.boolean().optional().describe('Request full postings for a small batch within remaining review limits. Extra requests per result.'),
   postedWithin: z.enum(['day', 'week', 'month']).optional(),
 };
 type Query = z.infer<z.ZodObject<typeof querySchema>>;
+/** What the Python script gets: one board, one country by name, one title. */
+export type JobspyInput = { site: Query['site']; country: string; title: string; hours: number; limit: number; fetchDescription: boolean };
 const row = z.object({
   title: z.string().trim().min(1), company: z.string().trim().min(1), url: z.string(),
   location: z.string(), description: z.string(), date: z.string(),
 });
-type Candidate = z.infer<typeof row> & { source: string; ref: string };
+type Candidate = z.infer<typeof row> & { source: string; ref: string; signals: string; country: string };
+// Short refs keep cards small. The prefix changes on each server start, so a ref from before a restart is unknown, never another job.
+const REF_TAG = String.fromCharCode(97 + randomInt(26), 97 + randomInt(26));
+let nextRef = 1;
+export const REF = /^[a-z]{2}\d+$/;
+export const CARD_COLUMNS = ['ref', 'title', 'company', 'location', 'date', 'signals'] as const;
 type Batch = { expires: number; jobs: Candidate[]; warning: string; fetched: number };
 // MCP creates a fresh transport per request, but shares the repository.
 const caches = new WeakMap<JobsRepo, Map<string, Batch>>();
@@ -48,7 +56,7 @@ export function jobspyFailure(error: unknown) {
   return Error(last ? `JobSpy failed: ${last.length > 300 ? last.slice(0, 300) + '…' : last}` : 'JobSpy failed. Check the Python environment.');
 }
 
-async function run(input: object) {
+async function run(input: JobspyInput): Promise<unknown> {
   const python = resolve(root, '.venv-jobspy', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
   try {
     const { stdout } = await promisify(execFile)(python,
@@ -87,7 +95,7 @@ function roleIndex(roles: Role[] = []) {
   return { has, add };
 }
 
-export async function searchJobspy(repo: JobsRepo, q: Query, fetchRows = run) {
+export async function searchJobspy(repo: JobsRepo, q: Query, fetchRows: (input: JobspyInput) => Promise<unknown> = run) {
   const country = COUNTRIES.find(c => c.code === q.country);
   if (!country || !repo.getTargetCountries().includes(q.country)) throw Error('Select this target country first.');
   if (repo.getSiteCountriesOff()[q.site]?.includes(q.country)) throw Error('Source disabled for this country.');
@@ -98,9 +106,9 @@ export async function searchJobspy(repo: JobsRepo, q: Query, fetchRows = run) {
   const limits = repo.getSearchLimits();
   const hours = { day: 24, week: 168, month: 720 }[q.postedWithin ?? limits.postedWithin];
   const fetchDescription = q.fetchDescription ?? false;
-  const limit = Math.min(q.limit ?? 25, limits.pagesPerTitle * 25,
+  const limit = Math.min(q.limit ?? 15, limits.pagesPerTitle * 25,
     fetchDescription ? Math.min(10, limits.openPerCountry, limits.openPerRun) : maxPerCall(q.site));
-  const input = { site: q.site, country: country.name, title: q.title, hours, limit, fetchDescription };
+  const input: JobspyInput = { site: q.site, country: country.name, title: q.title, hours, limit, fetchDescription };
   const key = JSON.stringify(input);
   const cache = cacheFor(repo);
   let batch = cache.get(key);
@@ -113,7 +121,7 @@ export async function searchJobspy(repo: JobsRepo, q: Query, fetchRows = run) {
       if (!parsed.success) continue;
       let url: string;
       try { url = normalizeUrl(parsed.data.url); } catch { continue; }
-      jobs.push({ ...parsed.data, url, source: q.site, ref: randomUUID() });
+      jobs.push({ ...parsed.data, url, source: q.site, ref: REF_TAG + nextRef++, signals: signals(parsed.data.description), country: country.name });
       if (jobs.length >= limit) break;
     }
     const fetched = response.jobs.length;
@@ -130,37 +138,58 @@ export async function searchJobspy(repo: JobsRepo, q: Query, fetchRows = run) {
   const urls = new Set(tracked.map(j => j.url));
   const trackedRoles = roleIndex(tracked);
   const cutoff = new Date(Date.now() - hours * 3600000).toISOString().slice(0, 10);
-  const results = [];
+  const results: Candidate[] = [];
   const counts = { limit, fetched: batch.fetched, invalid: batch.fetched - batch.jobs.length,
     outdated: 0, tracked: 0, duplicates: 0, returned: 0 };
   const seenUrls = new Set<string>();
   const seenRoles = roleIndex();
-  for (const { description, ...job } of batch.jobs) {
+  for (const job of batch.jobs) {
     if (job.date && job.date < cutoff) { counts.outdated++; continue; }
     if (urls.has(job.url) || trackedRoles.has(job)) { counts.tracked++; continue; }
     if (seenUrls.has(job.url) || seenRoles.has(job)) { counts.duplicates++; continue; }
     seenUrls.add(job.url);
     seenRoles.add(job);
-    results.push({ ...job, hasDescription: !!description });
+    results.push(job);
   }
   // Some boards return sponsored and loosely related titles. Keep synonyms visible.
   const words = q.title.toLowerCase().split(/\s+/);
   const score = (title: string) => words.filter(w => title.toLowerCase().includes(w)).length;
   results.sort((a, b) => score(b.title) - score(a.title));
   counts.returned = results.length;
-  return JSON.stringify({ cached, warning: batch.warning, counts, results });
+  // One row per card under `columns`: repeating the keys on every card would double its size.
+  const rows = results.map(j => [j.ref, j.title, j.company, shortPlace(j), j.date, j.signals]);
+  return JSON.stringify({ ...(cached ? { cached } : {}), ...(batch.warning ? { warning: batch.warning } : {}), counts, columns: CARD_COLUMNS, rows });
 }
 
-export function jobspyCandidate(repo: JobsRepo, ref: string, save: boolean) {
+/** The card's location without the country the search was for: "Berlin, BE" instead of "Berlin, BE, Germany". */
+function shortPlace(j: Candidate) {
+  return j.location.replace(new RegExp(String.raw`,\s*${j.country.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'), '');
+}
+
+function findCandidate(repo: JobsRepo, ref: string) {
   for (const batch of cacheFor(repo).values()) {
     const job = batch.jobs.find(j => j.ref === ref);
-    if (!job) continue;
-    if (!save) return job;
-    if (!job.description.trim()) throw Error('Missing description. Verify the full posting and use save_job.');
-    const existing = repo.findByUrl(job.url) ?? repo.list().find(j => sameRole(j, job));
-    if (existing) return { created: false, id: existing.id };
-    const result = repo.upsert({ ...job, applied: false });
-    return { created: result.created, id: result.job.id };
+    if (job) return job;
   }
   throw Error('Unknown or expired JobSpy reference. Search again.');
+}
+
+/** A cached posting to judge: its text trimmed for reading (`full` keeps every line), with the card's signals. */
+export function readJobspyCandidate(repo: JobsRepo, ref: string, full = false) {
+  const { title, company, location, date, url, signals, description } = findCandidate(repo, ref);
+  const read = full ? { text: description, cut: 0 } : trimPosting(description);
+  return { title, company, location, date, url, signals, description: read.text,
+    ...(read.cut ? { cut: `${read.cut} more characters not shown (full: true shows them); saving keeps the whole text` } : {}) };
+}
+
+/** Saves a cached posting as unapplied with its whole description, and the note when the job is new. */
+export function saveJobspyCandidate(repo: JobsRepo, ref: string, note?: string) {
+  const job = findCandidate(repo, ref);
+  if (!job.description.trim()) throw Error('Missing description. Verify the full posting and use save_job.');
+  const existing = repo.findByUrl(job.url) ?? repo.list().find(j => sameRole(j, job));
+  if (existing) return { created: false, id: existing.id };
+  const { title, company, url, location, description, source } = job;
+  const result = repo.upsert({ title, company, url, location, description, source, applied: false });
+  if (result.created && note?.trim()) repo.addEvent(result.job.id, 'note', note.trim());
+  return { created: result.created, id: result.job.id };
 }
