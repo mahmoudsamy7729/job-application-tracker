@@ -1,10 +1,36 @@
 # MY-Tracker
 
 Tracks the jobs you apply to. A Chrome extension saves the job you're looking at with one click;
-a small local server keeps them in a database on your PC and lets Claude read and update them
+a small local server keeps them in a database on your PC and lets Codex or Claude read and update them
 (through MCP), match your Gmail replies to them, and make a tailored CV as a PDF for each job.
 
-Everything stays on your computer: `data/tracker.db` (jobs), `cvs/` (tailored CVs).
+Local storage (the connected assistant may process content remotely): `data/tracker.db` (jobs), `cvs/` (tailored CVs).
+
+## Codex on Windows
+
+Already running the tracker? Open this repository as a trusted project in Codex and start a new chat here. The project config registers the local HTTP MCP server and Codex discovers four skills. No Claude installation or global MCP change is needed. Existing jobs and CVs stay in the same tracker.
+
+For a new local checkout use Node 24+ and run the following in PowerShell from the repo root. Keep the server running.
+
+```powershell
+cd server
+npm ci
+npm start
+```
+
+To start at login instead, after installing dependencies run `powershell -ExecutionPolicy Bypass -File scripts/install-startup.ps1` from the repository root. The full Windows installer below also accepts `$env:MYTRACKER_CLIENT = 'codex'` when installing from a version containing these files. It skips Claude registration and launch. The default prefers Claude when both are installed.
+
+| In a new Codex chat | Action |
+|---|---|
+| `$tracker-setup` | Check existing setup, import your chosen CV and set countries and visa preferences. |
+| `$job-search @Chrome Use parallel agents to find frontend jobs in Germany this week` | Search selected sources in separate tabs where supported. Save matching jobs only. |
+| `$rate-jobs` | Score saved jobs against the same rubric as Claude. |
+| `$tracker-jobs Tailor my CV for the Northline job` | Create a separate PDF version for a tracked role. |
+| `$tracker-jobs Review Gmail replies from this week and suggest updates` | Use Gmail connected to Codex. Ask explicitly to apply the changes. |
+
+Use @Chrome in the desktop app with its Chrome integration connected. The MY-Tracker extension is for manual saves. Browser availability, sign-in and parallel workers depend on the session. Without parallel workers the search runs sequentially. Do not assume Claude's Brave connection transfers to Codex.
+
+Check `codex mcp get my-tracker` from the trusted project if you use the CLI. If the server is healthy but `set_site_countries` is missing, restart the old server from this checkout (for the login launcher, sign out and back in), then start a fresh chat. A missing project registration usually means the wrong folder or an untrusted project.
 
 ## Quick install (one command)
 
@@ -48,7 +74,7 @@ Loading the browser extension and connecting Gmail stay manual (steps 3 and 5 be
    Remove with `-Uninstall`.
 3. **Load the extension:** open `chrome://extensions`, turn on *Developer mode*, click *Load unpacked*,
    choose the `extension` folder, then pin *MY-Tracker* to the toolbar.
-4. **Connect Claude Code:** open a Claude Code session in this folder. `.mcp.json` registers
+4. **Connect Codex or Claude Code:** For Codex follow the project setup above. For Claude Code, open a Claude Code session in this folder. `.mcp.json` registers
    `my-tracker`; approve it when asked. To have it in every folder instead (needs the `claude` CLI):
    ```powershell
    claude mcp add --transport http --scope user my-tracker http://127.0.0.1:4177/mcp

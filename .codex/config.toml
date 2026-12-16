@@ -1,0 +1,17 @@
+[mcp_servers.my-tracker]
+url = "http://127.0.0.1:4177/mcp"
+
+[mcp_servers.my-tracker.tools.get_base_cv]
+approval_mode = "approve"
+
+[mcp_servers.my-tracker.tools.list_jobs]
+approval_mode = "approve"
+
+[mcp_servers.my-tracker.tools.get_search_settings]
+approval_mode = "approve"
+
+[mcp_servers.my-tracker.tools.save_job]
+approval_mode = "approve"
+
+[mcp_servers.my-tracker.tools.add_note]
+approval_mode = "approve"

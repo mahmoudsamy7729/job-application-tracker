@@ -70,7 +70,7 @@ export function createMcpServer({ repo, cvDir, dataDir }: AppDeps): McpServer {
   }, guard(({ id, text }) => repo.addEvent(id, 'note', text)));
 
   server.registerTool('save_rating', {
-    description: "Save Claude's match rating of a job against the user's CV and job-search profile (the rate-jobs skill). "
+    description: "Save the assistant's match rating of a job against the user's CV and job-search profile (the rate-jobs skill). "
       + "decision: 'apply' = apply with the CV as it is, 'tailor' = tailor the CV first then apply (cvTips says what to change), "
       + "'skip' = not worth applying. A new rating replaces the old one. It never changes the job's status. "
       + 'Returns the job (without description) with its rating.',
@@ -191,7 +191,7 @@ export function createMcpServer({ repo, cvDir, dataDir }: AppDeps): McpServer {
 
   server.registerTool('get_setup_status', {
     description: 'Where first-run setup stands: whether the CV PDF and its text exist, the profile, the target countries (with '
-      + 'needsVisa), which connections have been seen (Claude, the browser extension, Gmail), whether setup is done, and `left`: '
+      + 'needsVisa), which connections have been seen (Codex or Claude, the browser extension, Gmail), whether setup is done, and `left`: '
       + 'the steps still open.',
     inputSchema: {},
   }, guard(() => status()));

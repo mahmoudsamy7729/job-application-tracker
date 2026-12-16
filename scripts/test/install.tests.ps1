@@ -11,6 +11,11 @@ function Assert-Equal($actual, $expected, [string]$name) {
     else { Write-Host "FAIL $name - expected '$expected', got '$actual'" -ForegroundColor Red; $script:failures++ }
 }
 
+Assert-Equal (Test-UseCodex 'codex' $true $true) $true 'explicit Codex wins'
+Assert-Equal (Test-UseCodex 'claude' $false $true) $false 'explicit Claude wins'
+Assert-Equal (Test-UseCodex '' $false $true) $true 'Codex without Claude'
+Assert-Equal (Test-UseCodex '' $true $true) $false 'keep existing Claude default'
+
 # Test-NodeVersion
 Assert-Equal (Test-NodeVersion 'v24.20.0') $true 'Node 24 is enough'
 Assert-Equal (Test-NodeVersion 'v26.1.0') $true 'Node 26 is enough'

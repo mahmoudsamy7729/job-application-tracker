@@ -184,7 +184,7 @@ export function timeline(j) {
  */
 export function connectionStatus(kind, seen, now = new Date()) {
   const at = seen[kind];
-  if (at) return { tone: 'ok', label: kind === 'gmail' ? `Used by Claude ${relativeTime(at, now)}` : `Connected · used ${relativeTime(at, now)}` };
+  if (at) return { tone: 'ok', label: kind === 'gmail' ? `Used by your assistant ${relativeTime(at, now)}` : `Connected · used ${relativeTime(at, now)}` };
   if (kind === 'gmail' && seen.gmailConfirmed) return { tone: 'ok', label: 'You connected it' };
   return { tone: 'wait', label: 'Not yet' };
 }
