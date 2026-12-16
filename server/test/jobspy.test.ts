@@ -2,19 +2,29 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../src/db.ts';
 import { createJobsRepo } from '../src/jobs.ts';
-import { searchJobspy, jobspyCandidate, jobspyFailure, maxPerCall } from '../src/jobspy.ts';
+import { searchJobspy, readJobspyCandidate, saveJobspyCandidate, jobspyFailure, maxPerCall, CARD_COLUMNS } from '../src/jobspy.ts';
+
+type Card = Record<(typeof CARD_COLUMNS)[number], string>;
+/** search_jobspy's answer with its rows turned back into cards. */
+const parse = async (answer: Promise<string>) => {
+  const body = JSON.parse(await answer);
+  const results: Card[] = body.rows.map((row: string[]) => Object.fromEntries(body.columns.map((c: string, i: number) => [c, row[i]])));
+  return { ...body, results } as { results: Card[]; counts: Record<string, number>; warning?: string; cached?: boolean };
+};
 
 const query = { country: 'DE', site: 'indeed', title: 'Engineer' } as const;
 test('JobSpy keeps regional boards and Google Jobs distinct', async () => {
   const repo = createJobsRepo(openDb(':memory:'));
   repo.setTargetCountries(['DE', 'FR', 'AU', 'NZ', 'SG']);
-  const fetchRows = async () => ({ jobs: [listing] });
+  let asked = '';
+  const fetchRows = async (input: { site: string }) => { asked = input.site; return { jobs: [listing] }; };
   await assert.rejects(searchJobspy(repo, { ...query, site: 'hellowork' }, fetchRows), /France/);
   await assert.rejects(searchJobspy(repo, { ...query, site: 'seek' }, fetchRows), /AU, NZ or SG/);
   for (const [site, country] of [['google_jobs', 'DE'], ['hellowork', 'FR'],
     ['seek', 'AU'], ['seek', 'NZ'], ['seek', 'SG']] as const) {
-    const response = JSON.parse(await searchJobspy(repo, { ...query, site, country }, fetchRows));
-    assert.equal(response.results[0].source, site);
+    const response = await parse(searchJobspy(repo, { ...query, site, country }, fetchRows));
+    assert.equal(asked, site);
+    assert.equal(response.results.length, 1);
   }
 });
 test('LinkedIn caps a call to fit the timeout, refreshes short pages, keeps refs and reports filtering separately', async () => {
@@ -26,22 +36,22 @@ test('LinkedIn caps a call to fit the timeout, refreshes short pages, keeps refs
     ...listing, company: 'Company ' + i, url: 'https://example.com/' + i,
   }));
   let calls = 0;
-  const run = async () => JSON.parse(await searchJobspy(repo, q, async input => {
+  const run = async () => parse(searchJobspy(repo, q, async input => {
     assert.deepEqual(input, { site: 'linkedin', title: 'Engineer', country: 'Germany',
       hours: 24, limit: 40, fetchDescription: false });
     return { jobs: ++calls === 1 ? jobs.slice(0, 10) : jobs };
   }));
   const partial = await run();
-  assert.match(partial.warning, /10 of 40/);
+  assert.match(partial.warning ?? '', /10 of 40/);
   jobs[39].company = jobs[0].company;
   const full = await run();
-  assert.equal(full.cached, false);
+  assert.equal(full.cached, undefined);
   assert.deepEqual(full.counts, { limit: 40, fetched: 40, invalid: 0, outdated: 0,
     tracked: 0, duplicates: 1, returned: 39 });
   assert.equal(full.results.length, 39);
   assert.equal((await run()).cached, true);
   assert.equal(calls, 2);
-  assert.ok(jobspyCandidate(repo, partial.results[0].ref, false));
+  assert.ok(readJobspyCandidate(repo, partial.results[0].ref));
 });
 const listing = { title: 'Engineer', company: 'ABC', location: 'Berlin', date: '',
   url: 'https://example.com/1?utm_source=test', description: 'Complete description' };
@@ -50,7 +60,7 @@ test('JobSpy filters locally, caches across calls and saves full text only once'
   const repo = createJobsRepo(openDb(':memory:'));
   repo.setTargetCountries(['DE']);
   let calls = 0;
-  const search = async () => JSON.parse(await searchJobspy(repo, query, async () => {
+  const search = async () => parse(searchJobspy(repo, query, async () => {
     calls++;
     return { jobs: [listing, { ...listing, url: 'https://example.com/2', company: 'abc' },
       { ...listing, company: 'Old', date: '2000-01-01', url: 'https://example.com/3' }] };
@@ -58,14 +68,17 @@ test('JobSpy filters locally, caches across calls and saves full text only once'
   const { results } = await search();
   assert.equal(results.length, 1);
   const [card] = results;
-  assert.equal(card.description, undefined);
-  assert.equal(card.url, 'https://example.com/1');
+  assert.match(card.ref, /^[a-z]{2}\d+$/);
+  assert.deepEqual(Object.keys(card), [...CARD_COLUMNS]);
   assert.deepEqual((await search()).results, results);
-  assert.equal((jobspyCandidate(repo, card.ref, false) as typeof listing).description, listing.description);
+  const read = readJobspyCandidate(repo, card.ref);
+  assert.equal(read.description, listing.description);
+  assert.equal(read.url, 'https://example.com/1');
   assert.equal(repo.list().length, 0);
-  assert.deepEqual(jobspyCandidate(repo, card.ref, true), { created: true, id: 1 });
-  assert.deepEqual(jobspyCandidate(repo, card.ref, true), { created: false, id: 1 });
+  assert.deepEqual(saveJobspyCandidate(repo, card.ref, 'Why it fits: Python.'), { created: true, id: 1 });
+  assert.deepEqual(saveJobspyCandidate(repo, card.ref, 'Why it fits: Python.'), { created: false, id: 1 });
   assert.equal(repo.list()[0].description, listing.description);
+  assert.deepEqual(repo.get(1)!.events.filter(e => e.type === 'note').map(e => e.text), ['Why it fits: Python.']);
   assert.equal(repo.list()[0].status, 'saved');
   assert.deepEqual((await search()).results, []);
   assert.equal(calls, 1);
@@ -78,9 +91,10 @@ test('JobSpy respects disabled sources and refuses incomplete saves', async () =
   const fetchRows = async () => ({ jobs: [{ ...listing, description: '' }] });
   await assert.rejects(searchJobspy(repo, { ...query, site: 'linkedin' }, fetchRows), /disabled/);
   await assert.rejects(searchJobspy(repo, { ...query, country: 'US' }, fetchRows), /target/);
-  const { results } = JSON.parse(await searchJobspy(repo, query, fetchRows));
-  assert.throws(() => jobspyCandidate(repo, results[0].ref, true), /Missing/);
-  assert.throws(() => jobspyCandidate(repo, 'expired', false), /expired/);
+  const { results } = await parse(searchJobspy(repo, query, fetchRows));
+  assert.equal(results[0].signals, 'no text');
+  assert.throws(() => saveJobspyCandidate(repo, results[0].ref), /Missing/);
+  assert.throws(() => readJobspyCandidate(repo, 'zz999999'), /expired/);
   assert.equal(repo.list().length, 0);
 });
 
@@ -107,11 +121,31 @@ test('the same title in another city is a different job', async () => {
   repo.setTargetCountries(['DE']);
   repo.upsert({ title: 'Engineer', company: 'ABC', url: 'https://example.com/tracked', location: 'Berlin, Germany', applied: false });
   const at = (location: string, n: number) => ({ ...listing, location, url: 'https://example.com/city/' + n });
-  const { counts, results } = JSON.parse(await searchJobspy(repo, query, async () => ({ jobs: [
+  const { counts, results } = await parse(searchJobspy(repo, query, async () => ({ jobs: [
     at('Berlin, BE, DE', 1), at('Germany', 2), at('Munich, Bavaria', 3), at('München', 4), at('Munich', 5),
   ] })));
-  assert.deepEqual(results.map((r: { location: string }) => r.location), ['Munich, Bavaria', 'München']);
+  assert.deepEqual(results.map(r => r.location), ['Munich, Bavaria', 'München']);
   assert.equal(counts.tracked, 2);
   assert.equal(counts.duplicates, 1);
-  assert.deepEqual(jobspyCandidate(repo, results[0].ref, true), { created: true, id: 2 });
+  assert.deepEqual(saveJobspyCandidate(repo, results[0].ref), { created: true, id: 2 });
+});
+
+test('cards are small: 15 by default, the searched country left out of the place, signals instead of text', async () => {
+  const repo = createJobsRepo(openDb(':memory:'));
+  repo.setTargetCountries(['DE']);
+  let limit = 0;
+  const long = 'We build AI products.\n' + 'You bring 5+ years of experience with Python.\n'.repeat(1)
+    + 'Fluent German is required.\nWe are an equal opportunity employer.\n' + 'x'.repeat(7000);
+  const body = await parse(searchJobspy(repo, query, async input => {
+    limit = input.limit;
+    return { jobs: [{ ...listing, location: 'Berlin, BE, Germany', description: long }] };
+  }));
+  assert.equal(limit, 15);
+  const [card] = body.results;
+  assert.equal(card.location, 'Berlin, BE');
+  assert.equal(card.signals, 'German; 5y');
+  const read = readJobspyCandidate(repo, card.ref);
+  assert.doesNotMatch(read.description, /equal opportunity/);
+  assert.match(read.cut!, /more characters/);
+  assert.equal(readJobspyCandidate(repo, card.ref, true).description, long);
 });
