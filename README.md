@@ -1,5 +1,22 @@
 # MY-Tracker
 
+### Optional JobSpy search
+
+From the repository root on Windows with Python 3.13, run
+
+```powershell
+python -m venv .venv-jobspy
+.\.venv-jobspy\Scripts\python.exe -m pip install python-jobspy==1.5.0
+```
+
+Restart the tracker server and reconnect MCP after adding the tools. Choose a country already selected in Settings. JobSpy supports LinkedIn, Indeed, Glassdoor, Bayt, ZipRecruiter, Google Jobs (`google_jobs`), HelloWork (`hellowork`, FR) and SEEK (`seek`, AU, NZ or SG via JobStreet). The existing LinkedIn country switches apply. Other JobSpy boards are on demand only.
+
+Google Jobs uses JobSpy only and may return no readable data. Google Careers (`google`) stays in the browser. Site availability, location precision, dates and descriptions vary. JobSpy uses scraping and does not require tracker credentials or CV data.
+
+`search_jobspy` takes site, title and country code, with optional limit and postedWithin (day, week, month). The limit applies before filtering. Full-description searches request at most 10 postings. LinkedIn requests at most 40 and ZipRecruiter at most 80 per call, so the waits between result pages fit in the 50-second time limit. A posting counts as already tracked when its link matches, or its company and title match in the same city (a location that names only a country or remote matches any city). Check `counts` for the effective limit, fetched rows, exclusions and returned cards. Check `warning` even when results are present. Stop on access denial or rate limiting (HTTP 403 or 429).
+
+The server keeps up to 40 batches for 15 minutes. Batches with warnings, including short LinkedIn searches, keep their candidate references but are never reused for an identical search. Read a shortlisted ref with `get_jobspy_candidate`, then use `save_jobspy_candidate` only for verified matches with complete descriptions. Restarting clears references. Search and review never write to the tracker.
+
 Tracks the jobs you apply to. A Chrome extension saves the job you're looking at with one click;
 a small local server keeps them in a database on your PC and lets Codex or Claude read and update them
 (through MCP), match your Gmail replies to them, and make a tailored CV as a PDF for each job.

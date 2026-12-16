@@ -15,3 +15,9 @@ approval_mode = "approve"
 
 [mcp_servers.my-tracker.tools.add_note]
 approval_mode = "approve"
+
+[mcp_servers.my-tracker.tools.search_jobspy]
+approval_mode = "approve"
+
+[mcp_servers.my-tracker.tools.get_jobspy_candidate]
+approval_mode = "approve"
