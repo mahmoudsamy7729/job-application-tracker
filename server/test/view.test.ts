@@ -107,7 +107,7 @@ test('connectionStatus', () => {
   assert.deepEqual(connectionStatus('gmail', { ...seen, gmailConfirmed: true }, now), { tone: 'ok', label: 'You connected it' });
   const used = connectionStatus('gmail', { ...seen, gmail: '2026-12-13T11:30:00Z', gmailConfirmed: true }, now);
   assert.equal(used.tone, 'ok');
-  assert.equal(used.label, 'Used by Claude 30 min ago');
+  assert.equal(used.label, 'Used by your assistant 30 min ago');
 });
 
 test('cleanList', () => {

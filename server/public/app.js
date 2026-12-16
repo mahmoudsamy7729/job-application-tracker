@@ -337,7 +337,7 @@ function matchCard(job) {
     : h('p', { class: 'muted' }, 'Not rated yet.');
   return h('section', { class: 'card' }, h('div', { class: 'card-body' },
     h('h2', null, 'Match'), body,
-    h('p', { class: 'muted small description' }, `${r ? 'Want a fresh rating?' : 'Want one?'} Ask Claude: “rate the ${job.company} job”.`)));
+    h('p', { class: 'muted small description' }, `${r ? 'Want a fresh rating?' : 'Want one?'} Ask Codex or Claude: “rate the ${job.company} job”.`)));
 }
 
 /** @param {Job & { cvs: CvFile[] }} job */
@@ -346,7 +346,7 @@ function cvCard(job) {
   const view = (/** @type {CvFile} */ cv) => openCvViewer({ title: `CV for ${job.title}`, sub: `${job.company} · made ${formatDate(cv.at)}`, url: cv.url, download: cv.file });
   const body = latest
     ? h('div', null,
-      cvFile('Latest version', `Made by Claude · ${formatDate(latest.at)} · ${relativeTime(latest.at)}`, () => view(latest), latest.file),
+      cvFile('Latest version', `Generated · ${formatDate(latest.at)} · ${relativeTime(latest.at)}`, () => view(latest), latest.file),
       older.length > 0 && h('details', { class: 'cv-versions' },
         h('summary', null, `${older.length} older ${older.length === 1 ? 'version' : 'versions'}`),
         h('ul', null, ...older.map((cv) => h('li', null,
@@ -356,7 +356,7 @@ function cvCard(job) {
   return h('section', { class: 'card' }, h('div', { class: 'card-body' },
     h('h2', null, 'Tailored CV'), body,
     h('p', { class: 'muted small description' },
-      `${job.hasCv ? 'Need a new version?' : 'Want one?'} Ask Claude: “tailor my CV for the ${job.company} job”.`)));
+      `${job.hasCv ? 'Need a new version?' : 'Want one?'} Ask Codex or Claude: “tailor my CV for the ${job.company} job”.`)));
 }
 
 /** @param {Job & { events: JobEvent[] }} job */
@@ -379,7 +379,7 @@ function timelineCard(job) {
 /** The number fields of the search limits, with the same ranges the server allows. */
 const LIMIT_FIELDS = /** @type {const} */ ([
   { key: 'savePerCountry', label: 'Jobs to save per country', min: 1, max: 30, help: 'LinkedIn jobs that fit, kept as Saved.' },
-  { key: 'openPerCountry', label: 'Jobs to open per country', min: 1, max: 50, help: 'Jobs Claude opens and reads to find those.' },
+  { key: 'openPerCountry', label: 'Jobs to open per country', min: 1, max: 50, help: 'Jobs your assistant opens and reads to find those.' },
   { key: 'openPerRun', label: 'Jobs to open per search', min: 1, max: 150, help: 'For all countries together.' },
   { key: 'pagesPerTitle', label: 'Results pages per job title', min: 1, max: 4, help: '25 jobs a page, in each country.' },
 ]);
@@ -432,7 +432,7 @@ const DEFAULT_LIMITS = { savePerCountry: 10, openPerCountry: 25, openPerRun: 80,
  *   profile: Profile, countries: string[], seen: import('./view.js').Seen }} Setup
  */
 
-const SETTINGS_HELP = 'Open Claude Code in the MY-Tracker folder and say “set up my job search”. Claude reads your CV and fills this in.';
+const SETTINGS_HELP = 'Open Codex or Claude Code in the MY-Tracker folder and say “set up my job search”. Your assistant reads your CV and fills this in.';
 const CV_MAX = 5 * 1024 * 1024;
 
 /** @returns {Promise<Setup>} */
@@ -463,9 +463,9 @@ async function uploadCv(file) {
 /** What we know about the CV, in a sentence. @param {Setup['cv']} cv */
 function cvStatus(cv) {
   if (cv.pdf && cv.pdfAt && (!cv.textAt || cv.pdfAt > cv.textAt)) {
-    return `PDF uploaded ${relativeTime(cv.pdfAt)}. Claude reads it the first time it needs it.`;
+    return `PDF uploaded ${relativeTime(cv.pdfAt)}. Your assistant reads it the first time it needs it.`;
   }
-  if (cv.pdf && cv.pdfAt) return `PDF uploaded ${relativeTime(cv.pdfAt)}; Claude has read it.`;
+  if (cv.pdf && cv.pdfAt) return `PDF uploaded ${relativeTime(cv.pdfAt)}; Your assistant has read it.`;
   if (cv.text) return 'Your CV is already set (as text). Upload a PDF to replace it.';
   return 'No CV yet.';
 }
@@ -575,7 +575,7 @@ async function saveProfile(fields, loaded) {
 
 /** @param {Profile} p */
 function profileSource(p) {
-  if (p.filledBy === 'claude' && p.filledAt) return `Filled by Claude from your CV ${relativeTime(p.filledAt)}. Check it and change anything that’s off.`;
+  if (p.filledBy === 'claude' && p.filledAt) return `Filled by your assistant from your CV ${relativeTime(p.filledAt)}. Check it and change anything that’s off.`;
   if (p.filledBy === 'user' && p.filledAt) return `Last changed by you ${relativeTime(p.filledAt)}.`;
   return '';
 }
@@ -769,12 +769,12 @@ function connectionList(seen, refresh) {
   } }, 'I’ve connected it');
   return h('ul', { class: 'conn-list' },
     row('Server', { tone: 'ok', label: 'Running' }, []),
-    row('Claude Code', connectionStatus('claude', seen), [
-      'Add the MY-Tracker MCP server to Claude Code (README, step 4), then ask Claude anything about your jobs.']),
+    row('Codex / Claude Code', connectionStatus('claude', seen), [
+      'Open this project in Codex or Claude Code and ask about your jobs (README, step 4).']),
     row('Browser extension', connectionStatus('extension', seen), [
       'Load the extension (README, step 3), then save any job with it and this turns green.']),
     row('Gmail (optional)', connectionStatus('gmail', seen), [
-      h('span', null, 'In Claude: Settings → Connectors → Gmail. Claude then updates job statuses from your emails. '), confirmGmail]));
+      h('span', null, 'Connect Gmail in Codex or Claude Code, then ask for a review of your replies. '), confirmGmail]));
 }
 
 // ---------- Setup wizard ----------
@@ -822,7 +822,7 @@ async function renderSetup(step) {
     next.disabled = !s.cv.pdf && !s.cv.text;
     body = [
       h('h2', null, 'Upload your CV'),
-      h('p', { class: 'muted' }, 'A PDF, up to 5 MB. Claude reads it to fill in your job-search profile and to tailor your CV for each job.'),
+      h('p', { class: 'muted' }, 'A PDF, up to 5 MB. Your assistant reads it to fill in your job-search profile and to tailor your CV for each job.'),
       h('p', null, cvStatus(s.cv)),
       h('div', null, cvUploadButton(s.cv.pdf || s.cv.text ? 'Replace PDF' : 'Choose PDF', () => renderSetup(1))),
     ];
@@ -830,8 +830,8 @@ async function renderSetup(step) {
     let touched = false;
     const fields = profileFields(s.profile, () => { touched = true; });
     const empty = !s.profile.titles.length;
-    const waiting = h('div', { class: 'callout' }, h('strong', null, 'Let Claude fill this in. '), SETTINGS_HELP,
-      h('span', { class: 'muted small waiting' }, ' Waiting for Claude… You can also fill it in yourself, or go on and come back later.'));
+    const waiting = h('div', { class: 'callout' }, h('strong', null, 'Let your assistant fill this in. '), SETTINGS_HELP,
+      h('span', { class: 'muted small waiting' }, ' Waiting for your assistant… You can also fill it in yourself, or go on and come back later.'));
     body = [
       h('h2', null, 'Your job-search profile'),
       empty
@@ -851,7 +851,7 @@ async function renderSetup(step) {
           if (fresh.profile.titles.length) {
             if (!touched) renderSetup(2);
             else {
-              waiting.replaceChildren(h('strong', null, 'Claude filled in your profile. '),
+              waiting.replaceChildren(h('strong', null, 'Your assistant filled in your profile. '),
                 h('button', { class: 'btn', type: 'button', onclick: () => renderSetup(2) }, 'Show it'),
                 h('span', { class: 'muted small waiting' }, ' (this replaces what you typed here)'));
             }
@@ -949,10 +949,10 @@ async function renderSettings() {
   const cvSection = section('Your CV', cvStatus(s.cv),
     h('div', { class: 'actions' }, cvUploadButton(s.cv.pdf ? 'Replace PDF' : 'Upload PDF', reload),
       s.cv.pdf ? h('button', { class: 'btn', type: 'button', onclick: () => openCvViewer(BASE_CV) }, icon('pdf'), 'View PDF') : null),
-    h('details', null, h('summary', null, 'CV text Claude works from'),
+    h('details', null, h('summary', null, 'CV text your assistant works from'),
       h('p', { class: 'muted small' }, cvText.markdown === null
-        ? 'Claude writes this from your PDF the first time it needs it.'
-        : 'Claude made this from your CV. Fix anything it got wrong.'),
+        ? 'Your assistant writes this from your PDF the first time it needs it.'
+        : 'Your assistant made this from your CV. Fix anything it got wrong.'),
       md, h('div', null, saveMd)));
 
   // Profile
@@ -963,10 +963,10 @@ async function renderSettings() {
     saveP.disabled = false;
   } }, 'Save profile'));
   const refill = h('button', { class: 'link-btn', type: 'button', onclick: async () => {
-    if (!confirm('Clear the titles, years, languages, skills and country so Claude fills them from your CV again? Your countries and visa answers stay.')) return;
+    if (!confirm('Clear the titles, years, languages, skills and country so your assistant fills them from your CV again? Your countries and visa answers stay.')) return;
     try {
       await api('/api/profile/fill', { method: 'DELETE' });
-      toast('Cleared. Ask Claude to “set up my job search”.');
+      toast('Cleared. Ask Codex or Claude to “set up my job search”.');
       reload();
     } catch (e) {
       toast(`Could not clear: ${/** @type {Error} */ (e).message}`);
@@ -1030,7 +1030,7 @@ function setupNotice(s) {
   /** @type {string[]} */
   const missing = [];
   if (!s.cv.pdf && !s.cv.text) missing.push('upload your CV');
-  if (!s.profile.titles.length) missing.push('let Claude fill your profile');
+  if (!s.profile.titles.length) missing.push('let your assistant fill your profile');
   if (!s.countries.length) missing.push('pick target countries');
   if (!missing.length) return null;
   return h('div', { class: 'callout notice' }, h('strong', null, 'Finish setting up the job search: '),
@@ -1095,7 +1095,7 @@ async function renderMyCv() {
 
   const head = h('div', { class: 'title-block' },
     h('div', null, h('h1', null, 'My CV'),
-      h('p', { class: 'subtitle' }, s.cv.pdf && s.cv.pdfAt ? `Uploaded ${relativeTime(s.cv.pdfAt)}` : 'The CV Claude starts from for every job')),
+      h('p', { class: 'subtitle' }, s.cv.pdf && s.cv.pdfAt ? `Uploaded ${relativeTime(s.cv.pdfAt)}` : 'The CV your assistant starts from for every job')),
     h('div', { class: 'actions' },
       s.cv.pdf ? h('a', { class: 'btn', href: BASE_CV.url, target: '_blank', rel: 'noopener' }, 'Open in new tab', icon('external')) : null,
       s.cv.pdf ? h('a', { class: 'btn', href: BASE_CV.url, download: BASE_CV.download }, 'Download') : null,
@@ -1106,7 +1106,7 @@ async function renderMyCv() {
       ? 'Your CV is saved as text only. Upload the PDF to see it here.'
       : 'No CV yet. Upload your CV as a PDF to see it here.');
   app.replaceChildren(backLink(), head, body,
-    h('p', { class: 'muted small' }, 'CVs Claude tailors for a job are kept apart and never change this one. Open them from the job’s page.'));
+    h('p', { class: 'muted small' }, 'CVs your assistant tailors for a job are kept apart and never change this one. Open them from the job’s page.'));
 }
 
 // ---------- Router ----------

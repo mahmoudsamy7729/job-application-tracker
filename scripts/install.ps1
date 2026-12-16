@@ -7,6 +7,7 @@
 # on /setup. Safe to run again.
 #
 # Options (environment variables, since `irm | iex` can't take parameters):
+#   MYTRACKER_CLIENT     codex or claude (defaults to Claude when installed, else Codex if found)
 #   MYTRACKER_DIR        install folder (default %USERPROFILE%\MY-Tracker)
 #   MYTRACKER_REPO       where to clone from (default the GitHub repo)
 #   MYTRACKER_NO_LAUNCH  1 = don't start Claude at the end (automatic when Claude Code runs this script)
@@ -107,6 +108,11 @@ function Update-SessionPath {
 # shells) or MYTRACKER_NO_LAUNCH=1.
 function Test-ShouldLaunch { -not ($env:CLAUDECODE -eq '1' -or $env:MYTRACKER_NO_LAUNCH -eq '1') }
 
+function Test-UseCodex([string]$Client, [bool]$HasClaude, [bool]$HasCodex) {
+    if ($Client) { return $Client -eq 'codex' }
+    return $HasCodex -and -not $HasClaude
+}
+
 if ($env:MYTRACKER_NO_MAIN -eq '1') { return }
 
 function Write-Step([string]$Text) { Write-Host "`n$Text" -ForegroundColor Cyan }
@@ -150,6 +156,7 @@ function Wait-Health([int]$Tries = 10) {
 }
 
 function Install-MyTracker {
+    if ($env:MYTRACKER_CLIENT -and $env:MYTRACKER_CLIENT -notin @('codex','claude')) { throw 'Choose codex or claude for MYTRACKER_CLIENT.' }
     if ($env:OS -ne 'Windows_NT') { throw 'This installer is for Windows. On other systems follow the README by hand.' }
     $launcher = Get-LauncherPath
     # An install already on this computer: the folder the login launcher starts, else a running server's folder.
@@ -211,8 +218,18 @@ function Install-MyTracker {
     if (-not (Wait-Health)) { throw "The server didn't start. Look at $(Join-Path $dir 'data\server.log')." }
     Write-Host '  Server is running: http://127.0.0.1:4177/'
 
-    Write-Step '[5/5] Connecting Claude'
     $claude = Get-NativeCommand 'claude'
+    $codex = Get-NativeCommand 'codex'
+    if (Test-UseCodex $env:MYTRACKER_CLIENT ([bool]$claude) ([bool]$codex)) {
+        Write-Step '[5/5] Connecting Codex'
+        if (-not (Test-Path (Join-Path $dir '.codex\config.toml'))) {
+            throw 'This checkout lacks Codex support. Update it before starting Codex.'
+        }
+        Write-Host "Open $dir as a trusted project in Codex and start a new chat." -ForegroundColor Green
+        Write-Host 'Run $tracker-setup. The project already defines my-tracker MCP.'
+        return
+    }
+    Write-Step '[5/5] Connecting Claude'
     if ($claude) {
         & $claude mcp get my-tracker *> $null
         if ($LASTEXITCODE -eq 0) { Write-Host '  my-tracker is already connected' }

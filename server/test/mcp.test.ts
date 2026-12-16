@@ -34,12 +34,16 @@ const call = async (client: Client, name: string, args: Record<string, unknown> 
   (await client.callTool({ name, arguments: args })) as ToolResult;
 const json = (r: ToolResult) => JSON.parse(r.content[0]!.text);
 
-test('lists the eighteen tools', () => withClient(async (client) => {
+test('lists the tracker tools', () => withClient(async (client) => {
   const { tools } = await client.listTools();
+  const board = tools.find(t => t.name === 'search_jobspy')!.inputSchema.properties!.site as { enum: string[] };
+  for (const site of ['ziprecruiter', 'bayt', 'google_jobs', 'hellowork', 'seek']) assert.ok(board.enum.includes(site));
+  assert.ok(!board.enum.includes('google'), 'Google Careers has a separate source');
   assert.deepEqual(tools.map((t) => t.name).sort(), [
     'add_note', 'find_jobs_for_email', 'finish_setup', 'get_base_cv', 'get_job', 'get_search_settings', 'get_setup_status', 'import_cv_pdf', 'list_jobs', 'save_job', 'save_rating',
+    'get_jobspy_candidate', 'save_jobspy_candidate', 'search_jobspy',
     'save_tailored_cv', 'set_base_cv', 'set_profile', 'set_site_countries', 'set_target_countries', 'set_visa_needs', 'update_status',
-  ]);
+  ].sort());
   for (const t of tools) assert.ok(t.description && t.description.length > 20, `${t.name} needs a description`);
 }));
 

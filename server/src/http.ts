@@ -30,7 +30,7 @@ export function setupStatus({ repo, dataDir }: AppDeps) {
     ...(profile.titles.length ? [] : ['Fill the job-search profile from the CV']),
     ...(countries.length ? [] : ['Pick the target countries and whether a visa is needed in each']),
     ...(s.seen.extension ? [] : ['Load the browser extension (README, step 3) and save one job with it']),
-    ...(s.seen.gmail || s.seen.gmailConfirmed ? [] : ['Connect Gmail in Claude (Settings → Connectors → Gmail)']),
+    ...(s.seen.gmail || s.seen.gmailConfirmed ? [] : ['Connect Gmail in Codex or Claude']),
     ...(s.setupDone ? [] : ['Finish setup']),
   ];
   return {
@@ -109,7 +109,7 @@ export function createApp(deps: AppDeps): express.Express {
   // Remember when the extension and Claude last reached us, for the setup checklist.
   app.use((req, _res, next) => {
     if (req.headers.origin?.startsWith('chrome-extension://')) deps.repo.markSeen('extension');
-    else if (req.method === 'POST' && req.path === '/mcp') deps.repo.markSeen('claude');
+    else if (req.method === 'POST' && req.path === '/mcp') deps.repo.markSeen('claude'); // Legacy key shared by all MCP clients.
     next();
   });
   // The CV upload is a raw PDF body with its own limit; everything else is JSON.

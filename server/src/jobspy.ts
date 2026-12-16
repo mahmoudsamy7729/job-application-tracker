@@ -1,0 +1,166 @@
+import { execFile } from 'node:child_process';
+import { resolve } from 'node:path';
+import { promisify } from 'node:util';
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { COUNTRIES } from './countries.ts';
+import { normalizeUrl } from './url.ts';
+import type { JobsRepo } from './jobs.ts';
+
+export const querySchema = {
+  site: z.enum(['linkedin', 'indeed', 'glassdoor', 'bayt', 'ziprecruiter', 'google_jobs', 'hellowork', 'seek'])
+    .describe('Google Jobs uses google_jobs. HelloWork covers FR. SEEK covers AU, NZ and SG (JobStreet).'),
+  country: z.string().trim().length(2).toUpperCase(),
+  title: z.string().trim().min(1).max(150),
+  limit: z.number().int().min(1).max(100).optional(),
+  fetchDescription: z.boolean().optional().describe('Request full postings for a small batch within remaining review limits. Extra requests per result.'),
+  postedWithin: z.enum(['day', 'week', 'month']).optional(),
+};
+type Query = z.infer<z.ZodObject<typeof querySchema>>;
+const row = z.object({
+  title: z.string().trim().min(1), company: z.string().trim().min(1), url: z.string(),
+  location: z.string(), description: z.string(), date: z.string(),
+});
+type Candidate = z.infer<typeof row> & { source: string; ref: string };
+type Batch = { expires: number; jobs: Candidate[]; warning: string; fetched: number };
+// MCP creates a fresh transport per request, but shares the repository.
+const caches = new WeakMap<JobsRepo, Map<string, Batch>>();
+const root = resolve(import.meta.dirname, '../..');
+// Below the 60 s tool timeout some MCP clients (Codex) use, so the client never gives up first.
+const TIMEOUT_MS = 50_000;
+// Paged boards wait between result pages: [jobs per page, longest wait in seconds] in JobSpy 1.5.
+const PAGED: Partial<Record<Query['site'], [number, number]>> = {
+  linkedin: [10, 7], ziprecruiter: [20, 7], bayt: [30, 5], hellowork: [30, 5],
+};
+/** The most results one call may ask for, so the waits between pages take at most 25 s of the timeout. */
+export function maxPerCall(site: Query['site']) {
+  const paged = PAGED[site];
+  return paged ? Math.min(100, paged[0] * (1 + Math.floor(25 / paged[1]))) : 100;
+}
+
+/** Why the JobSpy process failed, in words the assistant can pass on. */
+export function jobspyFailure(error: unknown) {
+  const e = error as NodeJS.ErrnoException & { killed?: boolean; stderr?: string };
+  if (e.code === 'ENOENT') return Error('Install JobSpy first (see README).');
+  if (e.killed) return Error(`JobSpy timed out after ${TIMEOUT_MS / 1000} s. Ask for fewer results or try again later.`);
+  if (error instanceof SyntaxError) return Error('JobSpy returned unreadable output.');
+  const last = String(e.stderr ?? '').trim().split(/\r?\n/).at(-1)?.trim();
+  return Error(last ? `JobSpy failed: ${last.length > 300 ? last.slice(0, 300) + '…' : last}` : 'JobSpy failed. Check the Python environment.');
+}
+
+async function run(input: object) {
+  const python = resolve(root, '.venv-jobspy', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+  try {
+    const { stdout } = await promisify(execFile)(python,
+      ['-I', '-X', 'utf8', resolve(root, 'scripts/jobspy_search.py'), JSON.stringify(input)],
+      { windowsHide: true, timeout: TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 });
+    return JSON.parse(stdout);
+  } catch (error) {
+    throw jobspyFailure(error);
+  }
+}
+
+function cacheFor(repo: JobsRepo) {
+  const cache = caches.get(repo) ?? new Map<string, Batch>();
+  caches.set(repo, cache);
+  for (const [key, batch] of cache) if (batch.expires <= Date.now()) cache.delete(key);
+  return cache;
+}
+type Role = { company: string; title: string; location?: string | null };
+const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+const pair = (j: Role) => JSON.stringify([norm(j.company), norm(j.title)]);
+// A country or "remote" alone says nothing about which office, so it matches any place.
+const VAGUE = new Set(['', 'remote', 'hybrid', ...COUNTRIES.map(c => norm(c.name))]);
+/** The first part of a location ("berlin" in "Berlin, BE, DE"), or '' when it names no place. */
+const place = (j: Role) => {
+  const first = norm((j.location ?? '').split(',')[0]!);
+  return VAGUE.has(first) ? '' : first;
+};
+/** Same company and title in the same place. A big company posts the same title in several cities. */
+const sameRole = (a: Role, b: Role) => pair(a) === pair(b) && (!place(a) || !place(b) || place(a) === place(b));
+/** Roles grouped by company and title, to look up with sameRole. */
+function roleIndex(roles: Role[] = []) {
+  const index = new Map<string, Role[]>();
+  const has = (job: Role) => !!index.get(pair(job))?.some(r => sameRole(r, job));
+  const add = (job: Role) => { index.set(pair(job), [...(index.get(pair(job)) ?? []), job]); };
+  roles.forEach(add);
+  return { has, add };
+}
+
+export async function searchJobspy(repo: JobsRepo, q: Query, fetchRows = run) {
+  const country = COUNTRIES.find(c => c.code === q.country);
+  if (!country || !repo.getTargetCountries().includes(q.country)) throw Error('Select this target country first.');
+  if (repo.getSiteCountriesOff()[q.site]?.includes(q.country)) throw Error('Source disabled for this country.');
+  if (q.site === 'hellowork' && q.country !== 'FR') throw Error('HelloWork requires France (FR).');
+  if (q.site === 'seek' && !['AU', 'NZ', 'SG'].includes(q.country)) {
+    throw Error('Select AU, NZ or SG for SEEK in this tracker.');
+  }
+  const limits = repo.getSearchLimits();
+  const hours = { day: 24, week: 168, month: 720 }[q.postedWithin ?? limits.postedWithin];
+  const fetchDescription = q.fetchDescription ?? false;
+  const limit = Math.min(q.limit ?? 25, limits.pagesPerTitle * 25,
+    fetchDescription ? Math.min(10, limits.openPerCountry, limits.openPerRun) : maxPerCall(q.site));
+  const input = { site: q.site, country: country.name, title: q.title, hours, limit, fetchDescription };
+  const key = JSON.stringify(input);
+  const cache = cacheFor(repo);
+  let batch = cache.get(key);
+  const cached = !!batch;
+  if (!batch) {
+    const response = z.object({ jobs: z.array(z.unknown()), warning: z.string().default('') }).parse(await fetchRows(input));
+    const jobs: Candidate[] = [];
+    for (const raw of response.jobs) {
+      const parsed = row.safeParse(raw);
+      if (!parsed.success) continue;
+      let url: string;
+      try { url = normalizeUrl(parsed.data.url); } catch { continue; }
+      jobs.push({ ...parsed.data, url, source: q.site, ref: randomUUID() });
+      if (jobs.length >= limit) break;
+    }
+    const fetched = response.jobs.length;
+    const short = q.site === 'linkedin' && fetched < limit;
+    const warning = [response.warning, short ? `LinkedIn returned ${fetched} of ${limit} requested before filtering. Results may be incomplete.` : ''].filter(Boolean).join(' ');
+    batch = { jobs, fetched, warning, expires: Date.now() + 15 * 60_000 };
+    if (jobs.length) {
+      if (cache.size >= 40) cache.delete(cache.keys().next().value!);
+      // Keep references usable, but don't replay partial results on the next search.
+      cache.set(warning ? randomUUID() : key, batch);
+    }
+  }
+  const tracked = repo.list();
+  const urls = new Set(tracked.map(j => j.url));
+  const trackedRoles = roleIndex(tracked);
+  const cutoff = new Date(Date.now() - hours * 3600000).toISOString().slice(0, 10);
+  const results = [];
+  const counts = { limit, fetched: batch.fetched, invalid: batch.fetched - batch.jobs.length,
+    outdated: 0, tracked: 0, duplicates: 0, returned: 0 };
+  const seenUrls = new Set<string>();
+  const seenRoles = roleIndex();
+  for (const { description, ...job } of batch.jobs) {
+    if (job.date && job.date < cutoff) { counts.outdated++; continue; }
+    if (urls.has(job.url) || trackedRoles.has(job)) { counts.tracked++; continue; }
+    if (seenUrls.has(job.url) || seenRoles.has(job)) { counts.duplicates++; continue; }
+    seenUrls.add(job.url);
+    seenRoles.add(job);
+    results.push({ ...job, hasDescription: !!description });
+  }
+  // Some boards return sponsored and loosely related titles. Keep synonyms visible.
+  const words = q.title.toLowerCase().split(/\s+/);
+  const score = (title: string) => words.filter(w => title.toLowerCase().includes(w)).length;
+  results.sort((a, b) => score(b.title) - score(a.title));
+  counts.returned = results.length;
+  return JSON.stringify({ cached, warning: batch.warning, counts, results });
+}
+
+export function jobspyCandidate(repo: JobsRepo, ref: string, save: boolean) {
+  for (const batch of cacheFor(repo).values()) {
+    const job = batch.jobs.find(j => j.ref === ref);
+    if (!job) continue;
+    if (!save) return job;
+    if (!job.description.trim()) throw Error('Missing description. Verify the full posting and use save_job.');
+    const existing = repo.findByUrl(job.url) ?? repo.list().find(j => sameRole(j, job));
+    if (existing) return { created: false, id: existing.id };
+    const result = repo.upsert({ ...job, applied: false });
+    return { created: result.created, id: result.job.id };
+  }
+  throw Error('Unknown or expired JobSpy reference. Search again.');
+}
