@@ -190,8 +190,8 @@ export function connectionStatus(kind, seen, now = new Date()) {
 }
 
 /**
- * Trimmed, non-empty, case-insensitively unique items, at most `max`.
- * @param {string[]} items @param {number} max
+ * Trimmed, non-empty, case-insensitively unique items, at most `max` (no limit when it is left out).
+ * @param {string[]} items @param {number} [max]
  */
 export function cleanList(items, max) {
   /** @type {string[]} */

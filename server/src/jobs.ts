@@ -123,7 +123,8 @@ export type SetupState = { setupDone: boolean; cvTextAt: string | null; cvPdfAt:
 const emptyProfile = (): Profile => ({
   titles: [], yearsExperience: null, languages: [], skills: [], livesIn: '', filledBy: null, filledAt: null,
 });
-const LISTS = { titles: { min: 1, max: 8 }, languages: { min: 0, max: 10 }, skills: { min: 0, max: 20 } } as const;
+/** Titles and skills have no upper limit: the user decides how many. */
+const LISTS = { titles: { min: 1, max: Infinity }, languages: { min: 0, max: 10 }, skills: { min: 0, max: Infinity } } as const;
 const ITEM_MAX = 60;
 const SEEN_EVERY_MS = 60_000;
 

@@ -105,9 +105,9 @@ the user asks for a search, step 1 below fills only what the search needs.
    - If `get_base_cv` points to a PDF, read that file, write the CV out as faithful markdown (every fact, nothing
      added) and save it with `set_base_cv`. If there is no CV at all, ask the user to upload it in the dashboard
      (Settings) and stop.
-   - If the profile is empty (`get_search_settings` `notes` says so), infer it from the CV: 2–5 job titles the
-     person fits, total years of professional experience, languages, main skills, and the country they live
-     in. Save it with `set_profile` and tell the user what you filled and that they can change it in Settings.
+   - If the profile is empty (`get_search_settings` `notes` says so), infer it from the CV: every job title
+     the person fits (including the variants employers use), total years of professional experience,
+     languages, main skills, and the country they live in. Save it with `set_profile` and tell the user what you filled and that they can change it in Settings.
    - Each country has `needsVisa`: whether the user needs visa sponsorship to work there. It is their answer
      from Settings, or a default (yes everywhere except the country they live in). If the user tells you in
      chat that they need or don't need a visa somewhere, save it with `set_visa_needs` and

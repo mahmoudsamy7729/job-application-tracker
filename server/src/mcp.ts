@@ -33,7 +33,7 @@ const guard = <A>(fn: (args: A) => unknown | Promise<unknown>) => async (args: A
 const summary = ({ description: _d, ...rest }: Job) => rest;
 
 const SETTINGS_URL = 'http://127.0.0.1:4177/#/settings';
-const FILL_PROFILE = 'The job-search profile is empty. From the base CV, infer 2–5 job titles the person fits (from recent roles and stack), '
+const FILL_PROFILE = 'The job-search profile is empty. From the base CV, infer every job title the person fits (from recent roles, stack and projects, including the variants employers use; each title adds searches to a run), '
   + 'total years of professional experience, the languages listed, main skills and domains, and the country they live in; call set_profile '
   + `with them; then tell the user what you filled and that they can change it in the dashboard (Settings: ${SETTINGS_URL}).`;
 const PICK_COUNTRIES = `No target countries are selected. Ask the user to pick them in the dashboard: Settings → Target countries (${SETTINGS_URL}).`;
@@ -206,10 +206,10 @@ export function createMcpServer({ repo, cvDir, dataDir }: AppDeps): McpServer {
     description: "Save the user's job-search profile, used to pick search keywords and judge fit. Fill it from the base CV when it is "
       + 'empty (get_search_settings says so); only the fields you give change. Visa needs are per country: see set_visa_needs.',
     inputSchema: {
-      titles: list.optional().describe('2–5 job titles to search for, e.g. ["AI Engineer", "Python Developer"]'),
+      titles: list.optional().describe('Every job title to search for, no limit, e.g. ["AI Engineer", "Python Developer", "Forward Deployed Engineer"]'),
       yearsExperience: z.number().int().nullable().optional().describe('Total years of professional experience'),
       languages: list.optional().describe('Languages the user speaks, e.g. ["English", "Arabic"]'),
-      skills: list.optional().describe('Main skills, tools and domains from the CV'),
+      skills: list.optional().describe('Main skills, tools and domains from the CV, no limit'),
       livesIn: z.string().optional().describe('Country the user lives in now'),
     },
   }, guard((args) => ({ profile: repo.setProfile(args, 'claude') })));
