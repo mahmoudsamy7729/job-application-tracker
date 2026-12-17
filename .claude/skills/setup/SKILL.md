@@ -68,7 +68,8 @@ and each searches only some of the user's countries.
 - From the `sites` that `set_target_countries` (or `get_search_settings`) returned, show the user a short
   table: one row per site, its `countries` by name, the ones in `off` marked "turned off by you", and the ones
   in `notCovered` marked "no jobs there" (e.g. Arbeitnow only has jobs in Germany, the UK, France and
-  Switzerland).
+  Switzerland). Put the JobSpy boards (`via: jobspy`, e.g. Indeed, Glassdoor, SEEK) in a second table under
+  "Through JobSpy".
 - Say new countries are searched by every site that has jobs there, and ask whether they want to turn any off
   (e.g. a country where a site never has jobs for them, to make runs faster) or back on.
 - If they name changes, save only those with `set_site_countries` (`{ siteId: codes to search }` for each site

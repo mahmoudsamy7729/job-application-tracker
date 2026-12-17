@@ -200,12 +200,12 @@ test('a stored code that is no longer in the list is dropped on read', () => {
 test('a visa is needed everywhere by default, except where the user lives', () => {
   const { repo } = setup();
   const v = repo.getVisaNeeds();
-  assert.equal(Object.keys(v).length, 26);
+  assert.equal(Object.keys(v).length, 63);
   assert.ok(Object.values(v).every((x) => x === true));
   repo.setProfile({ titles: ['AI Engineer'], livesIn: ' germany ' }, 'user');
   assert.equal(repo.getVisaNeeds().DE, false);
   assert.equal(repo.getVisaNeeds().NL, true);
-  for (const [livesIn, code] of [['UK', 'GB'], ['UAE', 'AE'], ['USA', 'US'], ['NL', 'NL'], ['The Netherlands', 'NL']]) {
+  for (const [livesIn, code] of [['UK', 'GB'], ['UAE', 'AE'], ['USA', 'US'], ['NL', 'NL'], ['The Netherlands', 'NL'], ['Egypt', 'EG'], ['Turkey', 'TR'], ['Czech Republic', 'CZ']]) {
     repo.setProfile({ livesIn }, 'user');
     assert.equal(repo.getVisaNeeds()[code], false, livesIn);
   }
@@ -492,7 +492,7 @@ test('a malformed stored search limit falls back to its default', () => {
 
 test('getSiteCountriesOff starts with every site on', () => {
   const { repo } = setup();
-  assert.deepEqual(repo.getSiteCountriesOff(), { linkedin: [], google: [], arbeitnow: [], 'relocate.me': [], hn: [], workable: [], arbeitsagentur: [], mycareersfuture: [], 'sponsoredjobs.uk': [], 'landing.jobs': [], dice: [] });
+  assert.deepEqual(repo.getSiteCountriesOff(), { linkedin: [], google: [], arbeitnow: [], 'relocate.me': [], hn: [], workable: [], arbeitsagentur: [], mycareersfuture: [], 'sponsoredjobs.uk': [], 'landing.jobs': [], dice: [], indeed: [], glassdoor: [], ziprecruiter: [], bayt: [], google_jobs: [], hellowork: [], seek: [] });
 });
 
 test('getSiteCountries splits targets by coverage and choice', () => {
@@ -508,7 +508,7 @@ test('getSiteCountries splits targets by coverage and choice', () => {
 test('setSiteCountriesOff rejects bad input and changes nothing', () => {
   const { repo } = setup();
   repo.setSiteCountriesOff({ google: ['DE'] });
-  for (const bad of ['x', null, [], { indeed: [] }, { google: 'DE' }, { google: ['XX'] }]) {
+  for (const bad of ['x', null, [], { nosuch: [] }, { google: 'DE' }, { google: ['XX'] }]) {
     assert.throws(() => repo.setSiteCountriesOff(bad), ValidationError, JSON.stringify(bad));
   }
   assert.deepEqual(repo.getSiteCountriesOff().google, ['DE']);
@@ -527,9 +527,9 @@ test('an off country stays off when it leaves and rejoins the targets', () => {
 
 test('stored off-lists drop unknown sites and codes', () => {
   const db = openDb(':memory:');
-  db.prepare("INSERT INTO settings (key, value) VALUES ('site_countries_off', ?)").run(JSON.stringify({ linkedin: ['DE', 'XX', 7], indeed: ['NL'] }));
+  db.prepare("INSERT INTO settings (key, value) VALUES ('site_countries_off', ?)").run(JSON.stringify({ linkedin: ['DE', 'XX', 7], indeed: ['NL'], nosuch: ['DE'] }));
   const repo = createJobsRepo(db);
-  assert.deepEqual(repo.getSiteCountriesOff(), { linkedin: ['DE'], google: [], arbeitnow: [], 'relocate.me': [], hn: [], workable: [], arbeitsagentur: [], mycareersfuture: [], 'sponsoredjobs.uk': [], 'landing.jobs': [], dice: [] });
+  assert.deepEqual(repo.getSiteCountriesOff(), { linkedin: ['DE'], google: [], arbeitnow: [], 'relocate.me': [], hn: [], workable: [], arbeitsagentur: [], mycareersfuture: [], 'sponsoredjobs.uk': [], 'landing.jobs': [], dice: [], indeed: ['NL'], glassdoor: [], ziprecruiter: [], bayt: [], google_jobs: [], hellowork: [], seek: [] });
 });
 
 test('the new job sites cover the countries they have jobs in', () => {
@@ -543,6 +543,31 @@ test('the new job sites cover the countries they have jobs in', () => {
   assert.deepEqual(byId['sponsoredjobs.uk'], ['GB']);
   assert.deepEqual(byId['landing.jobs'], ['PT']);
   assert.deepEqual(byId.dice, []);
+});
+
+test('the JobSpy boards cover the countries they have jobs in', () => {
+  const { repo } = setup();
+  repo.setTargetCountries(['NL', 'EE', 'US', 'AE', 'FR', 'SG', 'JP']);
+  const byId = Object.fromEntries(repo.getSiteCountries().map((s) => [s.id, s.countries]));
+  assert.deepEqual(byId.indeed, ['NL', 'FR', 'AE', 'US', 'SG', 'JP']);
+  assert.deepEqual(byId.glassdoor, ['NL', 'FR', 'US', 'SG']);
+  assert.deepEqual(byId.ziprecruiter, ['US']);
+  assert.deepEqual(byId.bayt, ['AE']);
+  assert.deepEqual(byId.google_jobs, ['NL', 'FR', 'EE', 'AE', 'US', 'SG', 'JP']);
+  assert.deepEqual(byId.hellowork, ['FR']);
+  assert.deepEqual(byId.seek, ['SG']);
+});
+
+test('the JobSpy boards cover the countries added from JobSpy', () => {
+  const { repo } = setup();
+  repo.setTargetCountries(['EG', 'IN', 'MY', 'BR', 'KW']);
+  const byId = Object.fromEntries(repo.getSiteCountries().map((s) => [s.id, s.countries]));
+  assert.deepEqual(byId.indeed, ['KW', 'EG', 'IN', 'MY', 'BR']);
+  assert.deepEqual(byId.glassdoor, ['IN', 'BR']);
+  assert.deepEqual(byId.bayt, ['KW', 'EG']);
+  assert.deepEqual(byId.seek, ['MY']);
+  assert.deepEqual(byId.linkedin, ['KW', 'EG', 'IN', 'MY', 'BR']);
+  assert.deepEqual(byId.arbeitnow, []);
 });
 
 test('Dice searches only the United States', () => {

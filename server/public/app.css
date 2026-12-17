@@ -265,4 +265,5 @@ details summary { cursor: pointer; font-weight: 500; color: var(--brand); }
 .site-grid th, .site-grid td { padding: 8px 12px; border-bottom: 1px solid var(--border); text-align: center; white-space: nowrap; }
 .site-grid th[scope="row"], .site-grid thead th:first-child { text-align: left; }
 .site-grid thead th { font-weight: 600; color: var(--muted); }
+.site-grid .site-grid-group th { text-align: left; padding-top: 16px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .site-grid input[type="checkbox"] { width: 16px; height: 16px; cursor: pointer; }

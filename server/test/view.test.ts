@@ -181,14 +181,16 @@ const gridCountries = [
 const gridSites = [
   { id: 'google', name: 'Google Careers', covers: 'all' as const, off: ['DE'] },
   { id: 'arbeitnow', name: 'Arbeitnow', covers: ['DE', 'GB'], off: [] },
+  { id: 'seek', name: 'SEEK', covers: ['AU'], via: 'jobspy' as const, off: [] },
 ];
 
 test('siteGrid marks covered and turned-off cells', () => {
   const grid = siteGrid(gridSites, gridCountries);
   assert.deepEqual(grid.columns, [{ code: 'NL', name: 'Netherlands' }, { code: 'DE', name: 'Germany' }]);
   assert.deepEqual(grid.rows, [
-    { id: 'google', name: 'Google Careers', cells: [{ code: 'NL', covered: true, on: true }, { code: 'DE', covered: true, on: false }] },
-    { id: 'arbeitnow', name: 'Arbeitnow', cells: [{ code: 'NL', covered: false, on: false }, { code: 'DE', covered: true, on: true }] },
+    { id: 'google', name: 'Google Careers', via: 'browser', cells: [{ code: 'NL', covered: true, on: true }, { code: 'DE', covered: true, on: false }] },
+    { id: 'arbeitnow', name: 'Arbeitnow', via: 'browser', cells: [{ code: 'NL', covered: false, on: false }, { code: 'DE', covered: true, on: true }] },
+    { id: 'seek', name: 'SEEK', via: 'jobspy', cells: [{ code: 'NL', covered: false, on: false }, { code: 'DE', covered: false, on: false }] },
   ]);
 });
 

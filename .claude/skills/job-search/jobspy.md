@@ -7,14 +7,20 @@ five turns however many searches it makes.
 
 ## Boards
 
-| Request | `site` | Countries |
-|---|---|---|
-| JobSpy (no board named), Indeed | `indeed` | target countries except Estonia (Indeed has no Estonian site) |
-| Glassdoor | `glassdoor` | as Indeed; its cards have no text (`signals` = `no text`) |
-| ZipRecruiter, Bayt, Google Jobs | `ziprecruiter`, `bayt`, `google_jobs` | the selected countries asked for |
-| HelloWork | `hellowork` | FR only |
-| SEEK | `seek` | AU, NZ, SG (JobStreet) |
-| LinkedIn via JobSpy | `linkedin` | only when asked, in countries LinkedIn is on for in Settings |
+| Request | `site` |
+|---|---|
+| JobSpy (no board named), Indeed | `indeed` |
+| Glassdoor (its cards have no text: `signals` = `no text`) | `glassdoor` |
+| ZipRecruiter, Bayt, Google Jobs | `ziprecruiter`, `bayt`, `google_jobs` |
+| HelloWork | `hellowork` |
+| SEEK (and JobStreet, JobsDB in Asia) | `seek` |
+| LinkedIn via JobSpy, only when asked | `linkedin` |
+
+**Countries:** each board searches its `get_search_settings` `sites[].countries` (the row whose `id` is the
+`site`; the boards have `via: jobspy`): the target countries it has jobs in and the user left on in Settings →
+Countries per site. A board with none isn't searched: say `not searched (no jobs in your countries)`, or
+`turned off for <its off countries>` when `off` isn't empty. When the request names countries for this run, use
+those the board `covers`, even if they are off in Settings, and say so.
 
 Google Careers (`google`) is a browser site, not JobSpy.
 

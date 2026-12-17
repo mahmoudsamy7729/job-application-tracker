@@ -17,7 +17,7 @@ Use my-tracker MCP. Reply in the user's language. Read listings only. Never appl
 For a request naming JobSpy, Indeed, Glassdoor, ZipRecruiter, Bayt, Google Jobs, HelloWork or SEEK, follow .claude/skills/job-search/jobspy.md relative to the repository root, with the Shortlist rules and Fit rules in .claude/skills/job-search/SKILL.md, and skip the Plan above. Do not search other sites for a JobSpy-only request.
 
 ## Sources
-Use the site ids from get_search_settings. Start from the job search page and use the requested titles, location and date filters where available. Check the actual posting, eligibility and closing date.
+Use the site ids from get_search_settings; skip sites with via jobspy here (they belong to the JobSpy section). Start from the job search page and use the requested titles, location and date filters where available. Check the actual posting, eligibility and closing date.
 - linkedin — linkedin.com/jobs/ only where permitted. For restricted access use job links or listings supplied by the user.
 - google — google.com/about/careers/applications/jobs/results/ (Google employers only).
 - arbeitnow — arbeitnow.com (DE), arbeitnow.co.uk (GB), arbeitnow.fr (FR), arbeitnow.ch (CH).

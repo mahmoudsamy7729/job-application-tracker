@@ -169,7 +169,8 @@ test('get_search_settings returns the search limits from Settings', () => withCl
 test('get_search_settings also lists every available country', () => withClient(async (client, repo) => {
   repo.setTargetCountries([]);
   const body = json(await call(client, 'get_search_settings'));
-  assert.equal(body.available.length, 26);
+  assert.equal(body.available.length, 63);
+  assert.deepEqual(body.available.find((c: { code: string }) => c.code === 'EG'), { code: 'EG', name: 'Egypt', geoId: 106155005, needsVisa: true });
   assert.deepEqual(body.available.find((c: { code: string }) => c.code === 'DE'), { code: 'DE', name: 'Germany', geoId: 101282230, needsVisa: true });
 }));
 
@@ -365,9 +366,11 @@ test('finish_setup marks setup done and records gmail when connected', () => wit
 test('get_search_settings lists the countries each site searches', () => withClient(async (client, repo) => {
   repo.setTargetCountries(['NL', 'DE']);
   const { sites } = json(await call(client, 'get_search_settings'));
-  assert.deepEqual(sites.map((s: { id: string }) => s.id), ['linkedin', 'google', 'arbeitnow', 'relocate.me', 'hn', 'workable', 'arbeitsagentur', 'mycareersfuture', 'sponsoredjobs.uk', 'landing.jobs', 'dice']);
-  assert.deepEqual(sites[0], { id: 'linkedin', name: 'LinkedIn', countries: ['NL', 'DE'], notCovered: [], off: [], covers: 'all' });
-  assert.deepEqual(sites[2], { id: 'arbeitnow', name: 'Arbeitnow', countries: ['DE'], notCovered: ['NL'], off: [], covers: ['DE', 'GB', 'FR', 'CH'] });
+  assert.deepEqual(sites.map((s: { id: string }) => s.id), ['linkedin', 'google', 'arbeitnow', 'relocate.me', 'hn', 'workable', 'arbeitsagentur', 'mycareersfuture', 'sponsoredjobs.uk', 'landing.jobs', 'dice', 'indeed', 'glassdoor', 'ziprecruiter', 'bayt', 'google_jobs', 'hellowork', 'seek']);
+  assert.deepEqual(sites[0], { id: 'linkedin', name: 'LinkedIn', countries: ['NL', 'DE'], notCovered: [], off: [], covers: 'all', via: 'browser' });
+  assert.deepEqual(sites[2], { id: 'arbeitnow', name: 'Arbeitnow', countries: ['DE'], notCovered: ['NL'], off: [], covers: ['DE', 'GB', 'FR', 'CH'], via: 'browser' });
+  const hellowork = sites.find((s: { id: string }) => s.id === 'hellowork');
+  assert.deepEqual(hellowork, { id: 'hellowork', name: 'HelloWork', countries: [], notCovered: ['NL', 'DE'], off: [], covers: ['FR'], via: 'jobspy' });
 }));
 
 test("set_site_countries saves the user's choice per site", () => withClient(async (client, repo) => {
@@ -386,7 +389,8 @@ test('set_site_countries refuses without the user and bad codes', () => withClie
   for (const args of [
     { sites: { google: ['NL'] } },
     { sites: { arbeitnow: ['NL'] }, confirmedByUser: true },
-    { sites: { indeed: ['NL'] }, confirmedByUser: true },
+    { sites: { nosuch: ['NL'] }, confirmedByUser: true },
+    { sites: { hellowork: ['NL'] }, confirmedByUser: true },
     { sites: { google: ['EE'] }, confirmedByUser: true },
   ]) {
     assert.equal((await call(client, 'set_site_countries', args)).isError, true, JSON.stringify(args));
