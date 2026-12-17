@@ -282,15 +282,22 @@ test('setProfile rejects bad input and changes nothing', () => {
   repo.setProfile({ titles: ['AI Engineer'] }, 'user');
   const before = repo.getProfile();
   const bad: unknown[] = [
-    null, 'x', [], { titles: 'AI' }, { titles: [] }, { titles: many(9) }, { titles: ['x'.repeat(61)] }, { titles: ['  '] },
+    null, 'x', [], { titles: 'AI' }, { titles: [] }, { titles: ['x'.repeat(61)] }, { titles: ['  '] },
     { yearsExperience: 51 }, { yearsExperience: -1 }, { yearsExperience: 2.5 }, { yearsExperience: '3' },
-    { languages: many(11) }, { skills: many(21) }, { livesIn: 'x'.repeat(61) },
+    { languages: many(11) }, { livesIn: 'x'.repeat(61) },
     { livesIn: 3 },
   ];
   for (const b of bad) {
     assert.throws(() => repo.setProfile(b, 'user'), ValidationError, JSON.stringify(b));
     assert.deepEqual(repo.getProfile(), before);
   }
+});
+
+test('setProfile takes any number of titles and skills', () => {
+  const { repo } = setup();
+  const p = repo.setProfile({ titles: many(30), skills: many(100) }, 'user');
+  assert.equal(p.titles.length, 30);
+  assert.equal(p.skills.length, 100);
 });
 
 test('setProfile trims and de-duplicates list items', () => {

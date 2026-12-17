@@ -488,7 +488,7 @@ function cvUploadButton(label, done) {
 
 /**
  * Text chips you add with Enter and remove with ×.
- * @param {string} label @param {string[]} items @param {number} max @param {string} placeholder @param {() => void} onChange
+ * @param {string} label @param {string[]} items @param {number | undefined} max (undefined: no limit) @param {string} placeholder @param {() => void} onChange
  */
 function chipsField(label, items, max, placeholder, onChange) {
   let list = [...items];
@@ -511,7 +511,7 @@ function chipsField(label, items, max, placeholder, onChange) {
   render();
   return {
     el: h('div', { class: 'field' }, h('label', { for: id }, label), chips, input,
-      h('span', { class: 'muted small' }, `Press Enter to add. Up to ${max}.`)),
+      h('span', { class: 'muted small' }, max === undefined ? 'Press Enter to add.' : `Press Enter to add. Up to ${max}.`)),
     get: () => { add(); return list; },
   };
 }
@@ -521,9 +521,9 @@ function chipsField(label, items, max, placeholder, onChange) {
  * @param {Profile} p @param {() => void} [onTouch]
  */
 function profileFields(p, onTouch = () => {}) {
-  const titles = chipsField('Job titles to search for', p.titles, 8, 'e.g. AI Engineer', onTouch);
+  const titles = chipsField('Job titles to search for', p.titles, undefined, 'e.g. AI Engineer', onTouch);
   const languages = chipsField('Languages you speak', p.languages, 10, 'e.g. English', onTouch);
-  const skills = chipsField('Main skills', p.skills, 20, 'e.g. Python', onTouch);
+  const skills = chipsField('Main skills', p.skills, undefined, 'e.g. Python', onTouch);
   const years = /** @type {HTMLInputElement} */ (h('input', { id: 'f-years', type: 'number', min: 0, max: 50, step: 1,
     value: p.yearsExperience ?? '', oninput: onTouch }));
   const livesIn = /** @type {HTMLInputElement} */ (h('input', { id: 'f-lives', type: 'text', maxlength: 60, value: p.livesIn, oninput: onTouch }));

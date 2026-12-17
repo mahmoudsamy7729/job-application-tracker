@@ -47,9 +47,9 @@ user asked to redo it.
 
 ## 3. The profile
 
-If `left` says the profile is empty, fill it from the CV as `get_base_cv` describes: 2–5 job titles the person
-fits, total years of professional experience, languages, main skills, and the country they live in. Save it
-with `set_profile`. Show it to the user in a few lines and say they can change any of it (tell you, or
+If `left` says the profile is empty, fill it from the CV as `get_base_cv` describes: every job title the person
+fits (including the variants employers use, e.g. LLM Engineer, Forward Deployed Engineer), total years of
+professional experience, languages, main skills, and the country they live in. Save it with `set_profile`. Show it to the user in a few lines and say they can change any of it (tell you, or
 Settings in the dashboard).
 
 ## 4. Target countries and visas
