@@ -57,7 +57,8 @@ One agent per row, on the row's **Model** (the Agent tool's `model`).
 the ones the user turned off in Settings → Countries per site (http://127.0.0.1:4177/#/settings). Where each
 site has jobs is set once in `server/src/sites.ts` and comes back as `covers` (`all`, or the codes listed). So
 with targets Netherlands, Ireland, Canada, Germany and Estonia, Arbeitnow
-searches Germany only, and a site the user turned off for Estonia skips Estonia.
+searches Germany only, and a site the user turned off for Estonia skips Estonia. `sites` also lists the JobSpy
+boards (`via: jobspy`): they belong to `jobspy.md`, so this part of the run skips them.
 
 | Source | `source` in `save_job` | Sign-in | Model | Instructions |
 |---|---|---|---|---|

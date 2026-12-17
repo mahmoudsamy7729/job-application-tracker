@@ -18,8 +18,11 @@ test('JobSpy keeps regional boards and Google Jobs distinct', async () => {
   repo.setTargetCountries(['DE', 'FR', 'AU', 'NZ', 'SG']);
   let asked = '';
   const fetchRows = async (input: { site: string }) => { asked = input.site; return { jobs: [listing] }; };
-  await assert.rejects(searchJobspy(repo, { ...query, site: 'hellowork' }, fetchRows), /France/);
-  await assert.rejects(searchJobspy(repo, { ...query, site: 'seek' }, fetchRows), /AU, NZ or SG/);
+  await assert.rejects(searchJobspy(repo, { ...query, site: 'hellowork' }, fetchRows), /HelloWork has no jobs in Germany/);
+  await assert.rejects(searchJobspy(repo, { ...query, site: 'seek' }, fetchRows), /SEEK has no jobs in Germany/);
+  repo.setSiteCountriesOff({ seek: ['AU'] });
+  await assert.rejects(searchJobspy(repo, { ...query, site: 'seek', country: 'AU' }, fetchRows), /disabled/);
+  repo.setSiteCountriesOff({});
   for (const [site, country] of [['google_jobs', 'DE'], ['hellowork', 'FR'],
     ['seek', 'AU'], ['seek', 'NZ'], ['seek', 'SG']] as const) {
     const response = await parse(searchJobspy(repo, { ...query, site, country }, fetchRows));

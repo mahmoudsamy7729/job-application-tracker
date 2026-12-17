@@ -372,7 +372,7 @@ function timelineCard(job) {
 // ---------- Search settings ----------
 
 /** @typedef {{ code: string, name: string, geoId: number, selected: boolean, needsVisa: boolean }} Country */
-/** @typedef {{ id: string, name: string, covers: 'all' | string[], off: string[] }} SiteSetting */
+/** @typedef {{ id: string, name: string, covers: 'all' | string[], via: 'browser' | 'jobspy', off: string[] }} SiteSetting */
 /** @typedef {{ savePerCountry: number, openPerCountry: number, openPerRun: number, pagesPerTitle: number,
  *   postedWithin: 'day'|'week'|'month' }} SearchLimits */
 
@@ -723,14 +723,19 @@ function siteGridForm(settings) {
   /** @type {{ site: string, code: string, box: HTMLInputElement }[]} */
   const boxes = [];
   const head = h('tr', null, h('th', { scope: 'col' }, 'Site'), ...grid.columns.map((c) => h('th', { scope: 'col' }, c.name)));
-  const body = grid.rows.map((r) => h('tr', null, h('th', { scope: 'row' }, r.name), ...r.cells.map((cell, i) => {
+  // A heading row above each group when both kinds of site are listed: the sites Claude opens, then the JobSpy boards.
+  const groups = new Set(grid.rows.map((r) => r.via));
+  const heading = (/** @type {string} */ via) => h('tr', { class: 'site-grid-group' },
+    h('th', { scope: 'colgroup', colspan: String(grid.columns.length + 1) }, via === 'jobspy' ? 'Through JobSpy' : 'Job sites'));
+  const body = grid.rows.flatMap((r, n) => [...(groups.size > 1 && r.via !== grid.rows[n - 1]?.via ? [heading(r.via)] : []),
+    h('tr', null, h('th', { scope: 'row' }, r.name), ...r.cells.map((cell, i) => {
     const country = grid.columns[i].name;
     if (!cell.covered) return h('td', { class: 'muted', title: `No jobs on ${r.name} in ${country}` }, '—');
     const box = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', 'aria-label': `${r.name}: ${country}` }));
     box.checked = cell.on;
     boxes.push({ site: r.id, code: cell.code, box });
     return h('td', null, box);
-  })));
+  }))]);
   const save = /** @type {HTMLButtonElement} */ (h('button', { class: 'btn primary', type: 'button', onclick: async () => {
     // Countries turned off outside the current targets stay off; the grid only changes the ones it shows.
     const shown = new Set(grid.columns.map((c) => c.code));
@@ -995,7 +1000,7 @@ async function renderSettings() {
 
   // Countries per site
   const sitesSection = section('Countries per site',
-    'Which of your countries each job site searches. New countries start on.', siteGridForm(settings));
+    'Which of your countries each job site and JobSpy board searches. New countries start on.', siteGridForm(settings));
 
   // Search limits
   const limits = limitFields(settings.limits);

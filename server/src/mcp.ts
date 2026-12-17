@@ -139,7 +139,7 @@ export function createMcpServer({ repo, cvDir, dataDir }: AppDeps): McpServer {
   }));
 
   server.registerTool('get_search_settings', {
-    description: "Get the countries the user wants to find jobs in (chosen in the dashboard's Search settings), each with its LinkedIn geoId for search links like https://www.linkedin.com/jobs/search/?keywords=AI%20Engineer&geoId=<geoId>&f_TPR=r604800&sortBy=DD and needsVisa: whether the user needs visa sponsorship to work there (their answer in Settings; unanswered = yes, except the country they live in). `available` lists every supported country the same way, for when the user names other countries for one search. `limits` is how much one run reads and keeps (set by the user in Settings): savePerCountry (LinkedIn jobs to save per country), openPerCountry and openPerRun (jobs to open and read), pagesPerTitle (LinkedIn results pages per country × title, 25 jobs each), and postedWithin with postedWithinParam, the LinkedIn f_TPR value for search links. `sites` is, per job site (id = the save_job source), which target countries it searches (`countries`, codes), which it has no jobs in (`notCovered`), which the user turned off in Settings → Countries per site (`off`), and where the site has jobs at all (`covers`: all or a list of codes); search each site only in its `countries`.",
+    description: "Get the countries the user wants to find jobs in (chosen in the dashboard's Search settings), each with its LinkedIn geoId for search links like https://www.linkedin.com/jobs/search/?keywords=AI%20Engineer&geoId=<geoId>&f_TPR=r604800&sortBy=DD and needsVisa: whether the user needs visa sponsorship to work there (their answer in Settings; unanswered = yes, except the country they live in). `available` lists every supported country the same way, for when the user names other countries for one search. `limits` is how much one run reads and keeps (set by the user in Settings): savePerCountry (LinkedIn jobs to save per country), openPerCountry and openPerRun (jobs to open and read), pagesPerTitle (LinkedIn results pages per country × title, 25 jobs each), and postedWithin with postedWithinParam, the LinkedIn f_TPR value for search links. `sites` is, per job site (id = the save_job source), which target countries it searches (`countries`, codes), which it has no jobs in (`notCovered`), which the user turned off in Settings → Countries per site (`off`), where the site has jobs at all (`covers`: all or a list of codes), and how it is searched (`via`: browser = a site the job-search skill opens, jobspy = a search_jobspy board, id = its `site`; LinkedIn's row also covers LinkedIn through JobSpy); search each site only in its `countries`.",
     inputSchema: {},
   }, guard(() => searchSettings()));
 
@@ -157,7 +157,10 @@ export function createMcpServer({ repo, cvDir, dataDir }: AppDeps): McpServer {
       ...(profile.titles.length ? [] : [FILL_PROFILE]),
     ];
     // `covers` (where the site has jobs at all) lets a one-run override pick countries outside the targets.
-    const sites = repo.getSiteCountries().map((s) => ({ ...s, covers: SITES.find((x) => x.id === s.id)?.covers ?? [] }));
+    const sites = repo.getSiteCountries().map((s) => {
+      const site = SITES.find((x) => x.id === s.id);
+      return { ...s, covers: site?.covers ?? [], via: site?.via ?? 'browser' };
+    });
     return notes.length ? { countries, available, profile, limits, sites, notes } : { countries, available, profile, limits, sites };
   };
 

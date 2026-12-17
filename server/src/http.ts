@@ -230,7 +230,7 @@ export function createApp(deps: AppDeps): express.Express {
     return {
       countries: COUNTRIES.map((c) => ({ ...c, selected: selected.has(c.code), needsVisa: visa[c.code] ?? true })),
       limits: deps.repo.getSearchLimits(),
-      sites: SITES.map((s) => ({ id: s.id, name: s.name, covers: s.covers, off: off[s.id] })),
+      sites: SITES.map((s) => ({ id: s.id, name: s.name, covers: s.covers, via: s.via, off: off[s.id] })),
     };
   };
   app.get('/api/settings', (_req, res) => {

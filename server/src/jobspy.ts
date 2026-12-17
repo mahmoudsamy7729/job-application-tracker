@@ -7,10 +7,11 @@ import { COUNTRIES } from './countries.ts';
 import { normalizeUrl } from './url.ts';
 import type { JobsRepo } from './jobs.ts';
 import { signals, trimPosting } from './posting.ts';
+import { SITES, siteCovers } from './sites.ts';
 
 export const querySchema = {
   site: z.enum(['linkedin', 'indeed', 'glassdoor', 'bayt', 'ziprecruiter', 'google_jobs', 'hellowork', 'seek'])
-    .describe('Google Jobs uses google_jobs. HelloWork covers FR. SEEK covers AU, NZ and SG (JobStreet).'),
+    .describe('Google Jobs uses google_jobs. Search each board only in its get_search_settings `sites[].countries`.'),
   country: z.string().trim().length(2).toUpperCase(),
   title: z.string().trim().min(1).max(150),
   limit: z.number().int().min(1).max(100).optional().describe('Default 15.'),
@@ -99,10 +100,8 @@ export async function searchJobspy(repo: JobsRepo, q: Query, fetchRows: (input: 
   const country = COUNTRIES.find(c => c.code === q.country);
   if (!country || !repo.getTargetCountries().includes(q.country)) throw Error('Select this target country first.');
   if (repo.getSiteCountriesOff()[q.site]?.includes(q.country)) throw Error('Source disabled for this country.');
-  if (q.site === 'hellowork' && q.country !== 'FR') throw Error('HelloWork requires France (FR).');
-  if (q.site === 'seek' && !['AU', 'NZ', 'SG'].includes(q.country)) {
-    throw Error('Select AU, NZ or SG for SEEK in this tracker.');
-  }
+  const board = SITES.find(s => s.id === q.site)!;
+  if (!siteCovers(board, q.country)) throw Error(`${board.name} has no jobs in ${country.name} through JobSpy.`);
   const limits = repo.getSearchLimits();
   const hours = { day: 24, week: 168, month: 720 }[q.postedWithin ?? limits.postedWithin];
   const fetchDescription = q.fetchDescription ?? false;

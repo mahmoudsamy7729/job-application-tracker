@@ -231,8 +231,8 @@ export function searchCountries(countries, query) {
 
 /**
  * The Countries per site grid: one column per target country, one row per job site; a cell is covered when the
- * site has jobs there, and on when it is covered and not turned off.
- * @param {{ id: string, name: string, covers: 'all' | string[], off: string[] }[]} sites
+ * site has jobs there, and on when it is covered and not turned off. `via` (browser or jobspy) groups the rows.
+ * @param {{ id: string, name: string, covers: 'all' | string[], via?: 'browser' | 'jobspy', off: string[] }[]} sites
  * @param {{ code: string, name: string, selected: boolean }[]} countries
  */
 export function siteGrid(sites, countries) {
@@ -240,6 +240,7 @@ export function siteGrid(sites, countries) {
   const rows = sites.map((s) => ({
     id: s.id,
     name: s.name,
+    via: s.via ?? 'browser',
     cells: columns.map(({ code }) => {
       const covered = s.covers === 'all' || s.covers.includes(code);
       return { code, covered, on: covered && !s.off.includes(code) };

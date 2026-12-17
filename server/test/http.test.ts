@@ -249,7 +249,7 @@ test('GET /api/settings lists every country, none selected on a fresh install', 
   const res = await fetch(`${base}/api/settings`);
   assert.equal(res.status, 200);
   const { countries } = await res.json();
-  assert.equal(countries.length, 26);
+  assert.equal(countries.length, 63);
   assert.deepEqual(countries.filter((c: { selected: boolean }) => c.selected).map((c: { code: string }) => c.code), []);
   assert.deepEqual(countries[0], { code: 'NL', name: 'Netherlands', geoId: 102890719, selected: false, needsVisa: true });
 }));
@@ -314,8 +314,9 @@ test('PUT /api/settings/limits rejects bad input and other sites', () => withSer
 
 test('GET /api/settings lists the sites', () => withServer(async (base) => {
   const { sites } = await (await fetch(`${base}/api/settings`)).json();
-  assert.deepEqual(sites.map((s: { id: string }) => s.id), ['linkedin', 'google', 'arbeitnow', 'relocate.me', 'hn', 'workable', 'arbeitsagentur', 'mycareersfuture', 'sponsoredjobs.uk', 'landing.jobs', 'dice']);
-  assert.deepEqual(sites[2], { id: 'arbeitnow', name: 'Arbeitnow', covers: ['DE', 'GB', 'FR', 'CH'], off: [] });
+  assert.deepEqual(sites.map((s: { id: string }) => s.id), ['linkedin', 'google', 'arbeitnow', 'relocate.me', 'hn', 'workable', 'arbeitsagentur', 'mycareersfuture', 'sponsoredjobs.uk', 'landing.jobs', 'dice', 'indeed', 'glassdoor', 'ziprecruiter', 'bayt', 'google_jobs', 'hellowork', 'seek']);
+  assert.deepEqual(sites[2], { id: 'arbeitnow', name: 'Arbeitnow', covers: ['DE', 'GB', 'FR', 'CH'], via: 'browser', off: [] });
+  assert.deepEqual(sites.find((s: { id: string }) => s.id === 'seek'), { id: 'seek', name: 'SEEK', covers: ['AU', 'NZ', 'SG', 'HK', 'TH', 'ID', 'MY', 'PH'], via: 'jobspy', off: [] });
   assert.ok(sites.every((s: { off: string[] }) => s.off.length === 0));
 }));
 
@@ -331,7 +332,7 @@ test('PUT /api/settings/sites saves the boxes turned off', () => withServer(asyn
 }));
 
 test('PUT /api/settings/sites rejects bad input and other sites', () => withServer(async (base, repo) => {
-  for (const body of [{ off: 'x' }, { off: { indeed: [] } }, { off: { google: ['XX'] } }, {}]) {
+  for (const body of [{ off: 'x' }, { off: { nosuch: [] } }, { off: { google: ['XX'] } }, {}]) {
     const res = await putSites(base, body);
     assert.equal(res.status, 400, JSON.stringify(body));
     assert.equal(typeof (await res.json()).error, 'string');
