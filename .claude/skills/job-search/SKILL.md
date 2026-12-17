@@ -1,24 +1,27 @@
 ---
 name: job-search
-description: Find recent jobs on LinkedIn, Google Careers, Hacker News "Who is hiring", Workable, Arbeitnow, Relocate.me and country job boards (Arbeitsagentur, MyCareersFuture, Sponsored Jobs UK, Landing.jobs, Dice), or through JobSpy (Indeed, Glassdoor, ZipRecruiter, Bayt, Google Jobs, HelloWork, SEEK), that fit the user's CV and job-search profile in their target countries and save them to MY-Tracker as "saved" (apply later). Use when the user says "find me jobs", "search for jobs", "look for new jobs", "/job-search", or asks for jobs in a country ("any AI jobs in Germany this week?"). For "set up my job search" use the setup skill (/setup).
+description: Find recent jobs on LinkedIn, Google Careers, Hacker News "Who is hiring", Workable, Arbeitnow, Relocate.me and country job boards (Arbeitsagentur, MyCareersFuture, Sponsored Jobs UK, Landing.jobs, Dice) and through JobSpy (Indeed, Glassdoor, ZipRecruiter, Bayt, Google Jobs, HelloWork, SEEK), that fit the user's CV and job-search profile in their target countries and save them to MY-Tracker as "saved" (apply later). Use when the user says "find me jobs", "search for jobs", "look for new jobs", "/job-search", or asks for jobs in a country ("any AI jobs in Germany this week?"). For "set up my job search" use the setup skill (/setup).
 ---
 
 # Job search
 
-## JobSpy
-When the request names JobSpy, Indeed, Glassdoor, ZipRecruiter, Bayt, Google Jobs, HelloWork or SEEK, read
-`jobspy.md` next to this file and follow it, with the Shortlist rules and Fit rules below. Skip the rest of
-this file (Steps, Agent brief, the browser parts and `sites/`).
+## JobSpy only
+When the request asks **only** for JobSpy or its boards (Indeed, Glassdoor, ZipRecruiter, Bayt, Google Jobs,
+HelloWork, SEEK) and names no other site, read `jobspy.md` next to this file and follow it yourself, with the
+Shortlist rules and Fit rules below. Skip the rest of this file (Steps, Agent brief, the browser parts and
+`sites/`).
 
-Find recent jobs on the job sites in Sources below (LinkedIn, Google Careers, Hacker News "Who is hiring",
-Workable, Arbeitnow, Relocate.me, and country boards such as Arbeitsagentur for Germany, MyCareersFuture for
-Singapore, Sponsored Jobs UK, Landing.jobs, and Dice for the US) that fit the user's CV, save the good
-ones in MY-Tracker as **saved**, and report what you kept and what you skipped, with reasons. You only **read**
-these sites: never apply, message, follow, connect, bookmark, subscribe, or change anything on the user's
-accounts.
+Otherwise find recent jobs on **every source the user has on**: the job sites in Sources below (LinkedIn,
+Google Careers, Hacker News "Who is hiring", Workable, Arbeitnow, Relocate.me, and country boards such as
+Arbeitsagentur for Germany, MyCareersFuture for Singapore, Sponsored Jobs UK, Landing.jobs, and Dice for the
+US) **and the JobSpy boards**, each in the countries the user left on for it in Settings → Countries per site.
+Save the jobs that fit the user's CV in MY-Tracker as **saved**, and report what you kept and what you
+skipped, with reasons. You only **read** these sites: never apply, message, follow, connect, bookmark,
+subscribe, or change anything on the user's accounts.
 
-Every site is searched by **its own agent in its own browser tab**, all at the same time. You, the main agent,
-get the run ready, start one agent per site, and write the report when they are done.
+Every site is searched by **its own agent in its own browser tab**, and all the JobSpy boards by **one JobSpy
+agent** (no browser), all at the same time. You, the main agent, get the run ready, start the agents, and write
+the report when they are done.
 
 ## What you need
 
@@ -26,18 +29,18 @@ get the run ready, start one agent per site, and write the report when they are 
   `set_visa_needs`, `list_jobs`, `save_job`, `add_note`).
   If those tools are missing, the local server is not running: tell the user to start it and stop.
 - A browser where the user is **signed in to LinkedIn**: Claude in Chrome (the user's Brave/Chrome). You read
-  LinkedIn's normal job search the way the user would, in their session, so go slowly (see `sites/linkedin.md`). If no browser tool is connected, say so and stop. Never sign in for the user or type their password.
+  LinkedIn's normal job search the way the user would, in their session, so go slowly (see `sites/linkedin.md`). If no browser tool is connected, run only the JobSpy agent and say the browser sites weren't searched (no browser connected). Never sign in for the user or type their password.
   Every other site is public and needs no sign-in, so a run that skips LinkedIn needs
   no LinkedIn session.
 - A tool for starting agents (Claude Code's Agent tool). Without one, search the sites yourself one after
   another, each in its own tab as Browser tabs says and only in its countries (step 2), following
-the same site files, then save and report as below.
+the same site files, then the JobSpy boards with `jobspy.md` (its Steps 1–5), then save and report as below.
 
 ## Inputs (the request may override any of these for this run only)
 
 | Input | Default |
 |---|---|
-| Sources | every site in Sources below. "Only LinkedIn" / "only Arbeitnow" picks one; "skip Relocate.me" drops one |
+| Sources | every site in Sources below plus the JobSpy boards. "Only LinkedIn" / "only Arbeitnow" picks one; "skip Relocate.me" drops one; "skip JobSpy" drops all the boards, "skip Indeed" one board |
 | Countries | `get_search_settings` `countries` (chosen in the dashboard: http://127.0.0.1:4177/#/settings) |
 | Job titles (keywords) | `get_search_settings` `profile.titles` |
 | Posted within | LinkedIn: `limits.postedWithin` from `get_search_settings`, put in search links as `f_TPR=<limits.postedWithinParam>`; "today" in the request = `r86400`, "this week" = `r604800`, "this month" = `r2592000`. Arbeitnow: `date_posted` `24h` / `7d` for day / week, `all` for month (then skip cards older than 30 days). Google Careers and Relocate.me show no useful dates: read newest first / everything not tracked. The other sites: each site's file says how it limits by date |
@@ -57,8 +60,12 @@ One agent per row, on the row's **Model** (the Agent tool's `model`).
 the ones the user turned off in Settings → Countries per site (http://127.0.0.1:4177/#/settings). Where each
 site has jobs is set once in `server/src/sites.ts` and comes back as `covers` (`all`, or the codes listed). So
 with targets Netherlands, Ireland, Canada, Germany and Estonia, Arbeitnow
-searches Germany only, and a site the user turned off for Estonia skips Estonia. `sites` also lists the JobSpy
-boards (`via: jobspy`): they belong to `jobspy.md`, so this part of the run skips them.
+searches Germany only, and a site the user turned off for Estonia skips Estonia.
+
+`sites` also lists the **JobSpy boards** (`via: jobspy`: Indeed, Glassdoor, ZipRecruiter, Bayt, Google Jobs,
+HelloWork, SEEK), the same way. They don't get a row or an agent each: they all go to the one **JobSpy** agent
+(model `sonnet`, instructions `jobspy.md`, saves with the board id as `source`), which needs no browser. LinkedIn
+through JobSpy is not part of a full run: the LinkedIn agent already searches LinkedIn.
 
 | Source | `source` in `save_job` | Sign-in | Model | Instructions |
 |---|---|---|---|---|
@@ -109,7 +116,8 @@ the user asks for a search, step 1 below fills only what the search needs.
    The agents read the CV, settings and tracked jobs themselves, so all you pass on is what the request
    changes for this run.
 2. **Pick the sources and their countries:** the sources the request keeps, each with its countries, and a
-   line for the report about any country it won't search:
+   line for the report about any country it won't search. Do this for each browser site and each JobSpy board
+   (`via: jobspy`, except `linkedin`); the JobSpy agent runs when at least one board has countries left:
    - **Usual run** (countries from Settings): the site's `sites[].countries`. A site left with none doesn't
      run: `<Source>: not searched (you turned it off for <its off countries>)` when its `off` isn't empty, else
      `<Source>: not searched (no jobs in your countries)`. A site that runs with some countries `off`:
@@ -118,9 +126,10 @@ the user asks for a search, step 1 below fills only what the search needs.
      (`sites[].covers`: `all`, or the codes listed). A named country a site has no jobs in:
      `<Source>: no jobs in <country>`. A named country the user had turned off for a site is searched anyway,
      since they asked for it now: `<Source>: searched <country> because you asked, though it's off in Settings`.
-3. **Start one agent per source, all in one message**, so they run at the same time (a general-purpose agent,
-   in the background, with `model` from the row's Model). Give each the Agent brief below, with only its own
-   countries from step 2, by name (`countries` gives each code's name). Don't search yourself meanwhile: wait until every agent has reported. If an agent
+3. **Start one agent per source and the JobSpy agent, all in one message**, so they run at the same time (a
+   general-purpose agent, in the background, with `model` from the row's Model; `sonnet` for JobSpy). Give each
+   site the Agent brief below and the JobSpy agent the JobSpy brief, each with only its own countries from
+   step 2, by name (`countries` gives each code's name). Don't search yourself meanwhile: wait until every agent has reported. If an agent
    fails or never reports, say so for its source in the report; don't redo its work unless the user asks.
 4. **Check for the same job saved twice.** Agents check the tracker before each save, but two can find the
    same job at the same moment. Call `list_jobs` (`brief: true`) again: if a job saved in this run has the same company and title
@@ -131,7 +140,8 @@ the user asks for a search, step 1 below fills only what the search needs.
 6. **Report** to the user (in their language) from the agents' results, as two short tables: **Saved**
    (source, company, title, place, why) and **Skipped** (source, company, title, reason; "already saved from
    LinkedIn" for a job tracked from another site), plus one line per country and source with how many you
-   looked at, the lines from step 2, and the possible duplicates from step 4. If an agent stopped early
+   looked at (each JobSpy board is its own source, from the JobSpy agent's `looked`; boards it says failed,
+   too), the lines from step 2, and the possible duplicates from step 4. If an agent stopped early
    (`stopped`), say where and why first. End with the dashboard link http://127.0.0.1:4177/.
 
 ## Agent brief
@@ -158,6 +168,26 @@ Work only in a tab you create yourself, and close it when you are done. Other ag
 sites in other tabs of the same browser at the same time: never touch their tabs.
 
 When you are done, reply with only the JSON result described under "Agent result".
+```
+
+## JobSpy brief
+
+Fill in the `<...>` parts and send it as the JobSpy agent's prompt:
+
+```
+Search the JobSpy boards for jobs for the MY-Tracker user and save the ones that fit. Your instructions are in
+<absolute path of jobspy.md>: follow its part "As the JobSpy agent of a full run", with the "Shortlist rules"
+and "Fit rules" in <absolute path of this SKILL.md> (search_jobspy already leaves out tracked jobs). Use only the my-tracker tools: no
+browser.
+
+This run: boards and countries <each board from step 2 with its countries by name, e.g. "Indeed: Germany,
+Netherlands; Google Jobs: Germany">, job titles <profile titles | the ones the request gives>, posted within
+<settings | today / this week / this month>, limits <settings | what the request says>.
+
+First load the tools you need (with ToolSearch if they are deferred): the my-tracker tools get_base_cv,
+get_search_settings, search_jobspy, get_jobspy_candidate and save_jobspy_candidate.
+
+When you are done, reply with only the JSON result described under "Agent result" in SKILL.md.
 ```
 
 ## Browser tabs
@@ -188,6 +218,10 @@ Each source agent replies with this JSON and nothing else (counts per target cou
   "skipped": [{ "company": "Foo GmbH", "title": "Backend Engineer (m/w/d)", "reason": "German required" }]
 }
 ```
+
+The JobSpy agent uses `"source": "jobspy"` and adds `"board"` (the `site`, e.g. `indeed`) to every `looked`,
+`saved` and `skipped` entry, plus `"failed": [{ "board": "glassdoor", "country": "Germany", "error": "..." }]`
+for searches that failed or warned about HTTP 403/429.
 
 `stopped` is `null` after a full run, or says where and why the agent stopped early (e.g. `"LinkedIn
 checkpoint on Germany × AI Engineer page 2"`). `skipped` lists jobs the agent opened, or dropped from the cards

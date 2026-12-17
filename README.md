@@ -9,7 +9,7 @@ python -m venv .venv-jobspy
 .\.venv-jobspy\Scripts\python.exe -m pip install python-jobspy==1.5.0
 ```
 
-Restart the tracker server and reconnect MCP after adding the tools. Choose a country already selected in Settings. JobSpy supports LinkedIn, Indeed, Glassdoor, Bayt, ZipRecruiter, Google Jobs (`google_jobs`), HelloWork (`hellowork`, FR) and SEEK (`seek`, AU, NZ or SG via JobStreet). The existing LinkedIn country switches apply. Other JobSpy boards are on demand only.
+Restart the tracker server and reconnect MCP after adding the tools. Choose a country already selected in Settings. JobSpy supports LinkedIn, Indeed, Glassdoor, Bayt, ZipRecruiter, Google Jobs (`google_jobs`), HelloWork (`hellowork`, FR) and SEEK (`seek`, also JobStreet and JobsDB in Asia). Each board's countries are switched in Settings → Countries per site under "Through JobSpy". A usual `/job-search` run searches every board in the countries left on there, next to the browser sites; LinkedIn through JobSpy runs only when asked, with LinkedIn's switches.
 
 Google Jobs uses JobSpy only and may return no readable data. Google Careers (`google`) stays in the browser. Site availability, location precision, dates and descriptions vary. JobSpy uses scraping and does not require tracker credentials or CV data.
 
