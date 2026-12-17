@@ -1,11 +1,13 @@
 # LinkedIn
 
-LinkedIn's normal job search, read in the user's signed-in session. One agent and **one tab**, never more, and
-slowly (see Limits): LinkedIn may block the user's account if it looks like a bot.
+LinkedIn's normal job search, read in the user's signed-in session. There is **one LinkedIn agent per
+country**, all at the same time on the same account: search only the country in your prompt, in **one tab** of
+your own, and slowly (see Limits): LinkedIn may block the user's account if it looks like a bot, and a block
+stops every LinkedIn agent.
 
-1. **Search.** Open your tab on the search page for the first country × keyword (URL below). If LinkedIn shows a
+1. **Search.** Open your tab on the search page for your country × the first keyword (URL below). If LinkedIn shows a
    login page, a checkpoint, or a captcha, stop: set `stopped` and never try to get past it yourself.
-   For each country × keyword, navigate your tab to
+   For each keyword, navigate your tab to
    `https://www.linkedin.com/jobs/search-results/?keywords=<keyword, URL-encoded>&geoId=<geoId>&f_TPR=<limits.postedWithinParam>&sortBy=DD`
    and run the **Cards** snippet: it returns the 25 cards on that page (id, title, company, location, posted,
    notes such as Easy Apply or Viewed; `posted` is blank on cards the user already viewed, and the job header
@@ -24,11 +26,13 @@ slowly (see Limits): LinkedIn may block the user's account if it looks like a bo
 wait action, e.g. Claude in Chrome's `computer` with `action: "wait"`); the pauses inside the snippets don't
 count for this. The Job snippet also pauses 4–7 seconds between jobs. The user sets how much a run reads in Settings (`get_search_settings` →
 `limits`): at most `limits.pagesPerTitle` results pages per country × keyword, about `limits.openPerCountry`
-jobs opened per country, and about `limits.openPerRun` jobs opened per run. A number the user gives in the
+jobs opened per country, and about `limits.openPerRun` jobs opened per run, shared by the LinkedIn agents: open
+at most the share your prompt gives you. A number the user gives in the
 request ("save 20 per country this time") counts for that run only. Never go above these on your own: they keep
 the run close to how a person browses. If `limits` is missing (an older server), use 2 pages, 25 per country,
 80 per run, 10 saved per country, past week. Stop at once on `blocked`, a login wall, checkpoint, captcha, or an
-"unusual activity" message: save nothing more, don't retry, and say in `stopped` what you got through.
+"unusual activity" message: save nothing more, don't retry, and say in `stopped` what you got through. A block
+is on the account, so the other LinkedIn agents meet it on their next page and stop too.
 
 ## LinkedIn snippets
 

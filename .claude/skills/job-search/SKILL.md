@@ -53,7 +53,8 @@ tell the user to pick them in the dashboard and stop.
 
 ## Sources
 
-One agent per row, on the row's **Model** (the Agent tool's `model`).
+One agent per row, on the row's **Model** (the Agent tool's `model`), except **LinkedIn: one agent per
+country**, so its countries are searched at the same time, each in its own tab.
 
 **Which countries each site searches** comes from `get_search_settings` `sites`: per site (`id` = the row's
 `source`), `countries` are the target countries it searches, `notCovered` the ones it has no jobs in, and `off`
@@ -82,7 +83,8 @@ through JobSpy is not part of a full run: the LinkedIn agent already searches Li
 | Dice | `dice` | none | `sonnet` | `sites/dice.md` |
 
 LinkedIn runs on Opus because it is the riskiest part (the user's own account, pace, blocks); the public sites
-run on Sonnet to save tokens.
+run on Sonnet to save tokens. One LinkedIn agent per country means as many Opus agents as LinkedIn countries,
+and as many LinkedIn pages loading at once on the user's account.
 
 **Adding a site:** add it to `server/src/sites.ts` (its id, name, and the countries it really has jobs in: a
 Europe-only board lists the European codes from `countries.ts`, not `all`), add a row here, and add a
@@ -126,20 +128,23 @@ the user asks for a search, step 1 below fills only what the search needs.
      (`sites[].covers`: `all`, or the codes listed). A named country a site has no jobs in:
      `<Source>: no jobs in <country>`. A named country the user had turned off for a site is searched anyway,
      since they asked for it now: `<Source>: searched <country> because you asked, though it's off in Settings`.
-3. **Start one agent per source and the JobSpy agent, all in one message**, so they run at the same time (a
-   general-purpose agent, in the background, with `model` from the row's Model; `sonnet` for JobSpy). Give each
-   site the Agent brief below and the JobSpy agent the JobSpy brief, each with only its own countries from
-   step 2, by name (`countries` gives each code's name). Don't search yourself meanwhile: wait until every agent has reported. If an agent
+3. **Start one agent per source (LinkedIn: one per country) and the JobSpy agent, all in one message**, so
+   they run at the same time (a general-purpose agent, in the background, with `model` from the row's Model;
+   `sonnet` for JobSpy). Give each site the Agent brief below and the JobSpy agent the JobSpy brief, each with
+   only its own countries from step 2, by name (`countries` gives each code's name): each LinkedIn agent gets
+   its one country, and as its share of `limits.openPerRun` that number divided by the LinkedIn agents
+   (rounded down, at least 1). Don't search yourself meanwhile: wait until every agent has reported. If an agent
    fails or never reports, say so for its source in the report; don't redo its work unless the user asks.
 4. **Check for the same job saved twice.** Agents check the tracker before each save, but two can find the
    same job at the same moment. Call `list_jobs` (`brief: true`) again: if a job saved in this run has the same company and title
    (as Tracked jobs defines it) as another tracked job, `add_note` on the newer one:
    `Same job as "<title>" at <company> from <source>: <url>`, and list it in the report.
 5. **Close leftover tabs.** List the browser's tabs (Claude in Chrome: `tabs_context_mcp`) and close any tab
-   an agent left open, except a LinkedIn tab whose agent stopped on a block: leave that one for the user.
+   an agent left open, except LinkedIn tabs whose agents stopped on a block: leave those for the user.
 6. **Report** to the user (in their language) from the agents' results, as two short tables: **Saved**
    (source, company, title, place, why) and **Skipped** (source, company, title, reason; "already saved from
-   LinkedIn" for a job tracked from another site), plus one line per country and source with how many you
+   LinkedIn" for a job tracked from another site), plus one line per country and source (one per LinkedIn
+   agent) with how many you
    looked at (each JobSpy board is its own source, from the JobSpy agent's `looked`; boards it says failed,
    too), the lines from step 2, and the possible duplicates from step 4. If an agent stopped early
    (`stopped`), say where and why first. End with the dashboard link http://127.0.0.1:4177/.
@@ -154,10 +159,11 @@ Search <Source> for jobs for the MY-Tracker user and save the ones that fit. You
 "Fit rules" and "Saving a job", then <absolute path of sites/<source>.md> (plus any file it points you to), and
 follow them. Search only <Source>.
 
-This run: countries <this source's countries from step 2, by name> (search only these, even though
-get_search_settings lists more), job titles <profile titles | the ones the request gives>, posted within
+This run: countries <this source's countries from step 2, by name; LinkedIn: its one country> (search only
+these, even though get_search_settings lists more), job titles <profile titles | the ones the request gives>, posted within
 <settings | today / this week / this month>, limits <settings | what the request says, e.g. "save 20 per
-country">.
+country">.<LinkedIn only: " Open at most <your share of limits.openPerRun> jobs in this run: other LinkedIn
+agents search the other countries on the same account at the same time.">
 
 First load the tools you need (with ToolSearch if they are deferred): the my-tracker tools get_base_cv,
 get_search_settings, list_jobs, save_job and add_note, and the Claude in Chrome tools tabs_create_mcp,
@@ -165,7 +171,8 @@ tabs_close_mcp, navigate, javascript_tool and get_page_text. Then call get_base_
 list_jobs (brief: true) yourself. Only read the site: never apply, message, sign in, or change anything on it.
 
 Work only in a tab you create yourself, and close it when you are done. Other agents are searching other
-sites in other tabs of the same browser at the same time: never touch their tabs.
+sites (and other LinkedIn countries) in other tabs of the same browser at the same time: never touch their
+tabs.
 
 When you are done, reply with only the JSON result described under "Agent result".
 ```
