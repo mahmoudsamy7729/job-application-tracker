@@ -179,4 +179,34 @@ $('form').addEventListener('submit', async (e) => {
   else setStatus(result.error || 'Could not save', 'err');
 });
 
+// The LinkedIn collector runs in the service worker (background.js); the popup starts and stops it and shows its progress.
+function linkedinText(run) {
+  if (!run) return '';
+  const c = run.counts || {};
+  const done = `${c.pages || 0} pages, ${c.cards || 0} jobs seen, ${c.opened || 0} opened`;
+  if (run.state === 'running') return `Collecting… ${run.step || ''} (${done})`;
+  if (run.state === 'done') return `✓ Done: ${done}. Now ask Claude or Codex to search your jobs.`;
+  return `${run.state === 'error' ? '✗' : 'Stopped'}: ${run.stopped || ''}`;
+}
+
+function showLinkedinRun(run) {
+  const running = !!run && run.state === 'running';
+  $('li-start').hidden = running;
+  $('li-stop').hidden = !running;
+  $('li-status').textContent = linkedinText(run);
+  $('li-status').className = run ? run.state : '';
+}
+
+chrome.storage.local.get('linkedinRun').then((o) => showLinkedinRun(o.linkedinRun));
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.linkedinRun) showLinkedinRun(changes.linkedinRun.newValue);
+});
+$('li-start').addEventListener('click', () => {
+  void chrome.runtime.sendMessage({ type: 'linkedin:start' });
+  showLinkedinRun({ state: 'running', step: 'starting', counts: {} });
+});
+$('li-stop').addEventListener('click', () => {
+  void chrome.runtime.sendMessage({ type: 'linkedin:stop' });
+});
+
 void init();
