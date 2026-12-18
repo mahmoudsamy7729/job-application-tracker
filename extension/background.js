@@ -39,6 +39,14 @@ const linkedin = createCollector({
     collectCards: (tabId) => inPage(tabId, () => collectCardsInPage()),
     openJob: (tabId, id) => inPage(tabId, (jobId) => openJobInPage(jobId), [id]),
     closeTab: (tabId) => chrome.tabs.remove(tabId),
+    // Tab ids start over when the browser restarts: a saved id is ours only while it still shows LinkedIn.
+    isOurTab: async (tabId) => {
+      try {
+        return /^https:\/\/www\.linkedin\.com\//.test((await chrome.tabs.get(tabId)).url || '');
+      } catch (_) {
+        return false;
+      }
+    },
   },
   store: {
     get: async () => (await chrome.storage.local.get('linkedinState')).linkedinState || null,

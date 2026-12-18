@@ -30,13 +30,14 @@ function fakes({ pages, grant = (b) => b.cards.slice(0, 1).map((c) => c.id), sav
       collectCards: async () => { log('collectCards'); return pages.shift(); },
       openJob: async (tabId, id) => { log('openJob', id); return job(id); },
       closeTab: async (tabId) => { log('closeTab', tabId); },
+      isOurTab: async (tabId) => { log('isOurTab', tabId); return true; },
     },
     store: { get: async () => state, set: async (s) => { state = s && JSON.parse(JSON.stringify(s)); } },
     status: async (s) => { statuses.push(s); },
     sleep: async (ms) => { log('sleep', ms); },
     random,
   };
-  return { deps, calls, statuses, state: () => state, names: () => calls.map((c) => c[0]).filter((n) => n !== 'sleep') };
+  return { deps, calls, statuses, state: () => state, names: () => calls.map((c) => c[0]).filter((n) => n !== 'sleep' && n !== 'isOurTab') };
 }
 
 test('walks pages and opens only the granted jobs', async () => {
@@ -119,7 +120,7 @@ test('resumes from saved state', async () => {
 
 test('stops when the tracker is down', async () => {
   const f = fakes({ pages: [{ cards: cards(1000001, 5) }] });
-  f.deps.api.postCards = async () => { throw new TypeError('Failed to fetch'); };
+  f.deps.api.postCards = async () => { throw Object.assign(new TypeError('Failed to fetch'), { offline: true }); };
   await createCollector(f.deps).start();
   assert.equal(f.statuses.at(-1).state, 'error');
   assert.match(f.statuses.at(-1).stopped, /MY-Tracker isn't running/);
@@ -158,4 +159,49 @@ test('stop ends the run and closes the tab', async () => {
   assert.match(finish[3], /stopped by you/);
   assert.ok(f.names().includes('closeTab'));
   assert.equal(f.names().filter((n) => n === 'collectCards').length, 1);
+});
+
+test('a start right after a cold resume still starts', async () => {
+  const f = fakes({ pages: [{ cards: [] }, { cards: [] }] });
+  f.deps.store.get = async () => { await new Promise((r) => setTimeout(r, 5)); return null; };
+  const collector = createCollector(f.deps);
+  const resumed = collector.resume();
+  const started = collector.start();
+  await Promise.all([resumed, started]);
+  assert.equal(f.names().filter((n) => n === 'startRun').length, 1);
+  assert.equal(f.statuses.at(-1).state, 'done');
+});
+
+test('a stale tab after a browser restart is replaced, never used or closed', async () => {
+  const saved = {
+    runId: 'run-1', searches: PLAN.searches.slice(0, 1), postedParam: 'r604800', pagesPerTitle: 1,
+    search: 0, page: 1, lastPage: true, tabId: 7, toOpen: ['1000009'], counts: { pages: 1, cards: 3, opened: 0 },
+  };
+  const f = fakes({ saved, pages: [{ cards: cards(1000001, 3) }] });
+  f.deps.browser.isOurTab = async (tabId) => tabId === 8;
+  f.deps.browser.openTab = async (url) => { f.calls.push(['openTab', url]); return 8; };
+  await createCollector(f.deps).resume();
+  assert.ok(!f.calls.some((c) => c[1] === 7 && c[0] !== 'isOurTab'), 'tab 7 untouched');
+  assert.match(f.calls.find((c) => c[0] === 'openTab')[1], /AI%20Engineer.*sortBy=DD$/, 'the page is loaded again');
+  assert.deepEqual(f.calls.filter((c) => c[0] === 'closeTab'), [['closeTab', 8]]);
+  assert.equal(f.statuses.at(-1).state, 'done');
+});
+
+test('a browser error says so and finishes the run', async () => {
+  const f = fakes({ pages: [{ cards: cards(1000001, 3) }] });
+  f.deps.browser.openJob = async () => { throw new Error('No tab with id: 7.'); };
+  await createCollector(f.deps).start();
+  assert.equal(f.statuses.at(-1).state, 'error');
+  assert.match(f.statuses.at(-1).stopped, /LinkedIn tab.*No tab with id/);
+  assert.doesNotMatch(f.statuses.at(-1).stopped, /isn't running/);
+  assert.equal(f.calls.find((c) => c[0] === 'finishRun')[2], 'stopped');
+});
+
+test('a job the tracker refuses is skipped and the run goes on', async () => {
+  const f = fakes({ pages: [{ cards: cards(1000001, 3) }, { cards: [] }], grant: (b) => b.cards.slice(0, 2).map((c) => c.id) });
+  let n = 0;
+  f.deps.api.postDetails = async () => { if (n++ === 0) { const e = new Error('description is empty'); e.status = 400; throw e; } return { signals: '' }; };
+  await createCollector(f.deps).start();
+  assert.equal(f.statuses.at(-1).state, 'done');
+  assert.equal(f.statuses.at(-1).counts.opened, 1);
 });

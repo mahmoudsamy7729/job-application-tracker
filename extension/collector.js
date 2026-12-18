@@ -12,7 +12,8 @@ const resultsUrl = (search, postedParam, page) =>
 
 function createCollector(deps) {
   const { api, browser, store } = deps;
-  let active = false;
+  let deciding = null; // a run() reading its saved state or starting a run
+  let looping = false;
   let stopRequested = false;
 
   const where = (st) => {
@@ -23,24 +24,40 @@ function createCollector(deps) {
     deps.status({ state, step: st ? where(st) : '', counts: st ? st.counts : { pages: 0, cards: 0, opened: 0 }, ...extra, at: new Date().toISOString() });
   const save = (st) => store.set(st);
 
+  /** Closes the collector's tab, only if it still is ours (tab ids start over when the browser restarts). */
+  async function closeOurTab(st) {
+    if (st && st.tabId != null && await browser.isOurTab(st.tabId).catch(() => false)) await browser.closeTab(st.tabId).catch(() => {});
+  }
+
   /** Ends the run as stopped: the tracker records why, the tab closes unless LinkedIn blocked us (the user looks at it). */
   async function halt(st, why, keepTab) {
     await api.finishRun(st.runId, { state: 'stopped', stopped: why }).catch(() => {});
-    if (!keepTab && st.tabId != null) await browser.closeTab(st.tabId).catch(() => {});
+    if (!keepTab) await closeOurTab(st);
     await save(null);
     await report(st, 'stopped', { stopped: why });
   }
 
-  /** The tracker can't be reached or refused a step: the run can't go on. */
+  /** The tracker can't be reached, refused a step, or the tab failed: the run can't go on. */
   async function fail(st, err) {
-    const why = err && err.status === undefined ? "MY-Tracker isn't running. Start it and collect again." : (err && err.message) || String(err);
-    if (st && st.tabId != null) await browser.closeTab(st.tabId).catch(() => {});
+    const message = (err && err.message) || String(err);
+    const why = err && err.offline ? "MY-Tracker isn't running. Start it and collect again."
+      : err && err.status !== undefined ? message
+      : `The LinkedIn tab failed (${message})${st ? ` on ${where(st)}` : ''}.`;
+    if (st && !(err && err.offline)) await api.finishRun(st.runId, { state: 'stopped', stopped: why }).catch(() => {});
+    await closeOurTab(st);
     await save(null);
     await report(st, 'error', { stopped: why });
   }
 
   async function loop(st) {
     try {
+      if (st.tabId != null && !(await browser.isOurTab(st.tabId).catch(() => false))) {
+        // The browser restarted: the old tab is gone, and its id may now be one of the user's tabs. Load the page
+        // again in a new tab; the tracker grants its unread jobs again.
+        if (st.toOpen.length) Object.assign(st, { page: Math.max(0, st.page - 1), lastPage: false });
+        Object.assign(st, { tabId: null, toOpen: [] });
+        await save(st);
+      }
       while (st.search < st.searches.length) {
         if (stopRequested) return await halt(st, `stopped by you on ${where(st)}`, false);
         if (st.toOpen.length) {
@@ -49,8 +66,12 @@ function createCollector(deps) {
           const r = await browser.openJob(st.tabId, id);
           if (r && r.blocked) return await halt(st, `LinkedIn showed a security check (${r.blocked}) on ${where(st)}`, true);
           if (r && !r.missing) {
-            await api.postDetails({ runId: st.runId, id, header: r.header, description: r.description });
-            st.counts.opened++;
+            try {
+              await api.postDetails({ runId: st.runId, id, header: r.header, description: r.description });
+              st.counts.opened++;
+            } catch (err) {
+              if (err.status === undefined) throw err; // offline: the run can't go on; a refused job is only skipped
+            }
           }
           st.toOpen.shift();
           await save(st);
@@ -83,7 +104,7 @@ function createCollector(deps) {
         await report(st, 'running');
       }
       await api.finishRun(st.runId, { state: 'done' });
-      if (st.tabId != null) await browser.closeTab(st.tabId).catch(() => {});
+      await closeOurTab(st);
       await save(null);
       await report(st, 'done');
     } catch (err) {
@@ -91,15 +112,25 @@ function createCollector(deps) {
     }
   }
 
+  // One run at a time. A start that comes while a resume is still reading its saved state (the popup's message
+  // wakes a sleeping service worker, whose first act is to resume) waits for that answer instead of being dropped.
   async function run(getState) {
-    if (active) return;
-    active = true;
+    while (deciding) await deciding;
+    if (looping) return;
+    let st = null;
+    deciding = (async () => { st = await getState(); })();
+    try {
+      await deciding;
+    } finally {
+      deciding = null;
+    }
+    if (!st) return;
+    looping = true;
     stopRequested = false;
     try {
-      const st = await getState();
-      if (st) await loop(st);
+      await loop(st);
     } finally {
-      active = false;
+      looping = false;
     }
   }
 
@@ -126,7 +157,7 @@ function createCollector(deps) {
     resume: () => run(() => store.get()),
     /** Stops the running run at its next step, or ends a saved run nobody is running. */
     async stop() {
-      if (active) {
+      if (looping) {
         stopRequested = true;
         return;
       }
