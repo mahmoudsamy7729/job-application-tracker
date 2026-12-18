@@ -13,14 +13,20 @@ const PAGE_JOB = {
 };
 
 // Loads popup.html with its scripts and a fake chrome.* API. `server(job)` plays the local server.
-async function openPopup({ server, pageJob = PAGE_JOB, injectFails = false, stored = [], pages = {} }) {
+async function openPopup({ server, pageJob = PAGE_JOB, injectFails = false, stored = [], pages = {}, linkedinRun }) {
   const html = read('popup.html').replace(/<script src="[^"]+"><\/script>/g, '');
   const dom = new JSDOM(html, { runScripts: 'outside-only', url: 'chrome-extension://test/popup.html' });
   const w = dom.window;
-  const store = { pendingJobs: stored };
+  const store = { pendingJobs: stored, linkedinRun };
   const posted = [];
+  const sent = [];
+  const changed = [];
   w.chrome = {
-    storage: { local: { get: async (k) => ({ [k]: store[k] }), set: async (o) => { Object.assign(store, o); } } },
+    storage: {
+      local: { get: async (k) => ({ [k]: store[k] }), set: async (o) => { Object.assign(store, o); } },
+      onChanged: { addListener: (fn) => changed.push(fn) },
+    },
+    runtime: { sendMessage: async (m) => { sent.push(m); } },
     action: { setBadgeText: async (o) => { w.__badge = o.text; }, setBadgeBackgroundColor: async () => {} },
     tabs: { query: async () => [{ id: 1, url: pageJob.url || 'chrome://extensions/' }] },
     scripting: {
@@ -47,7 +53,8 @@ async function openPopup({ server, pageJob = PAGE_JOB, injectFails = false, stor
   // Browser <script> tags share top-level consts; separate evals don't, so run them as one script.
   w.eval(['queue.js', 'common.js', 'extract.js', 'popup.js'].map(read).join('\n;\n'));
   await settle();
-  return { w, $: (id) => w.document.getElementById(id), store, posted };
+  const change = (key, newValue) => changed.forEach((fn) => fn({ [key]: { newValue } }, 'local'));
+  return { w, $: (id) => w.document.getElementById(id), store, posted, sent, change };
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 30));
@@ -171,4 +178,34 @@ test('picker: select all, and server offline keeps the jobs', async () => {
   assert.equal(p.store.pendingJobs.length, 3);
   assert.match(p.$('many-status').textContent, /Server offline — 3 saved locally/);
   assert.match(p.$('pending').textContent, /3 jobs waiting/);
+});
+
+const ok201 = async () => ({ status: 201, body: { created: true } });
+
+test('Collect LinkedIn jobs sends linkedin:start and shows Stop', async () => {
+  const p = await openPopup({ server: ok201 });
+  assert.equal(p.$('li-stop').hidden, true);
+  p.$('li-start').click();
+  await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.sent)), [{ type: 'linkedin:start' }]);
+  assert.equal(p.$('li-start').hidden, true);
+  assert.equal(p.$('li-stop').hidden, false);
+});
+
+test('LinkedIn status line shows the stopped reason', async () => {
+  const p = await openPopup({ server: ok201, linkedinRun: { state: 'stopped', stopped: 'LinkedIn showed a security check (/checkpoint) on Germany × AI Engineer page 2', counts: {} } });
+  assert.match(p.$('li-status').textContent, /Germany × AI Engineer page 2/);
+  assert.equal(p.$('li-start').hidden, false);
+});
+
+test('Stop shows while running, sends linkedin:stop, and the line follows the run', async () => {
+  const p = await openPopup({ server: ok201, linkedinRun: { state: 'running', step: 'Germany × AI Engineer page 1', counts: { pages: 1, cards: 25, opened: 2 } } });
+  assert.match(p.$('li-status').textContent, /Germany × AI Engineer page 1/);
+  assert.equal(p.$('li-stop').hidden, false);
+  p.$('li-stop').click();
+  await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.sent)), [{ type: 'linkedin:stop' }]);
+  p.change('linkedinRun', { state: 'done', step: '', counts: { pages: 4, cards: 80, opened: 12 } });
+  assert.match(p.$('li-status').textContent, /12 opened/);
+  assert.equal(p.$('li-start').hidden, false);
 });

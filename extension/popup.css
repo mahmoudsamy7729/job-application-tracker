@@ -36,3 +36,13 @@ button:disabled { opacity: .5; cursor: default; }
 #many-status.warn { color: var(--warn); }
 #many-status.err { color: var(--err); }
 form[hidden] { display: none; }
+#linkedin { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px 12px; border-top: 1px solid #8c959f55; }
+#linkedin h2 { font-size: 14px; margin: 0; }
+#linkedin .row { display: flex; gap: 8px; }
+#linkedin .row button { flex: 1; }
+#linkedin .row button[hidden] { display: none; }
+button.secondary { background: #6e7781; }
+#li-status { margin: 0; min-height: 1.4em; font-weight: 600; }
+#li-status.done { color: var(--ok); }
+#li-status.stopped { color: var(--warn); }
+#li-status.error { color: var(--err); }

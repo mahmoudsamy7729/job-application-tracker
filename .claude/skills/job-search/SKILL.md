@@ -19,7 +19,8 @@ Save the jobs that fit the user's CV in MY-Tracker as **saved**, and report what
 skipped, with reasons. You only **read** these sites: never apply, message, follow, connect, bookmark,
 subscribe, or change anything on the user's accounts.
 
-Every site is searched by **its own agent in its own browser tab**, and all the JobSpy boards by **one JobSpy
+Every site is searched by **its own agent in its own browser tab**, LinkedIn by **one LinkedIn agent** that
+judges the jobs the MY-Tracker extension collected (no browser), and all the JobSpy boards by **one JobSpy
 agent** (no browser), all at the same time. You, the main agent, get the run ready, start the agents, and write
 the report when they are done.
 
@@ -28,10 +29,14 @@ the report when they are done.
 - The `my-tracker` MCP server (tools `get_base_cv`, `set_base_cv`, `get_search_settings`, `set_profile`,
   `set_visa_needs`, `list_jobs`, `save_job`, `add_note`).
   If those tools are missing, the local server is not running: tell the user to start it and stop.
-- A browser where the user is **signed in to LinkedIn**: Claude in Chrome (the user's Brave/Chrome). You read
-  LinkedIn's normal job search the way the user would, in their session, so go slowly (see `sites/linkedin.md`). If no browser tool is connected, run only the JobSpy agent and say the browser sites weren't searched (no browser connected). Never sign in for the user or type their password.
-  Every other site is public and needs no sign-in, so a run that skips LinkedIn needs
-  no LinkedIn session.
+- For LinkedIn, jobs the **MY-Tracker extension collected**: the user clicks **Collect LinkedIn jobs** in its
+  popup, in the browser signed in to LinkedIn, and the extension reads LinkedIn at a person's pace and stores
+  the jobs (`list_linkedin_candidates`). You never browse LinkedIn yourself, except when the request asks to
+  search LinkedIn live in the browser: then one agent (model `opus`) follows `sites/linkedin.md` with the Agent
+  brief, slowly, in the user's signed-in session; never sign in for the user or type their password.
+- A browser for the other sites: Claude in Chrome (the user's Brave/Chrome). They are public and need no
+  sign-in. If no browser tool is connected, run only the LinkedIn and JobSpy agents and say the browser sites
+  weren't searched (no browser connected).
 - A tool for starting agents (Claude Code's Agent tool). Without one, search the sites yourself one after
   another, each in its own tab as Browser tabs says and only in its countries (step 2), following
 the same site files, then the JobSpy boards with `jobspy.md` (its Steps 1–5), then save and report as below.
@@ -43,7 +48,7 @@ the same site files, then the JobSpy boards with `jobspy.md` (its Steps 1–5), 
 | Sources | every site in Sources below plus the JobSpy boards. "Only LinkedIn" / "only Arbeitnow" picks one; "skip Relocate.me" drops one; "skip JobSpy" drops all the boards, "skip Indeed" one board |
 | Countries | `get_search_settings` `countries` (chosen in the dashboard: http://127.0.0.1:4177/#/settings) |
 | Job titles (keywords) | `get_search_settings` `profile.titles` |
-| Posted within | LinkedIn: `limits.postedWithin` from `get_search_settings`, put in search links as `f_TPR=<limits.postedWithinParam>`; "today" in the request = `r86400`, "this week" = `r604800`, "this month" = `r2592000`. Arbeitnow: `date_posted` `24h` / `7d` for day / week, `all` for month (then skip cards older than 30 days). Google Careers and Relocate.me show no useful dates: read newest first / everything not tracked. The other sites: each site's file says how it limits by date |
+| Posted within | LinkedIn: whatever Settings said when the extension collected (a request for another period can't change collected jobs: say so); a live browser search puts `limits.postedWithinParam` in its links as `f_TPR=`, "today" in the request = `r86400`, "this week" = `r604800`, "this month" = `r2592000`. Arbeitnow: `date_posted` `24h` / `7d` for day / week, `all` for month (then skip cards older than 30 days). Google Careers and Relocate.me show no useful dates: read newest first / everything not tracked. The other sites: each site's file says how it limits by date |
 | Jobs to save | about `limits.savePerCountry` per country from LinkedIn, plus whatever fits on the other sites (they have far fewer fitting jobs per country) |
 
 If the user names countries in the request ("Germany only this time"), use those for this run and do not
@@ -53,8 +58,7 @@ tell the user to pick them in the dashboard and stop.
 
 ## Sources
 
-One agent per row, on the row's **Model** (the Agent tool's `model`), except **LinkedIn: one agent per
-country**, so its countries are searched at the same time, each in its own tab.
+One agent per row, on the row's **Model** (the Agent tool's `model`).
 
 **Which countries each site searches** comes from `get_search_settings` `sites`: per site (`id` = the row's
 `source`), `countries` are the target countries it searches, `notCovered` the ones it has no jobs in, and `off`
@@ -70,7 +74,7 @@ through JobSpy is not part of a full run: the LinkedIn agent already searches Li
 
 | Source | `source` in `save_job` | Sign-in | Model | Instructions |
 |---|---|---|---|---|
-| LinkedIn | `linkedin` | the user's LinkedIn session | `opus` | `sites/linkedin.md` |
+| LinkedIn | `linkedin` | none (the extension collected the jobs) | `sonnet` | `sites/linkedin-collected.md` (LinkedIn brief) |
 | Google Careers | `google` | none | `sonnet` | `sites/google.md` |
 | Arbeitnow | `arbeitnow` | none | `sonnet` | `sites/arbeitnow.md` |
 | Relocate.me | `relocate.me` | none | `sonnet` | `sites/relocate.me.md` |
@@ -82,9 +86,8 @@ through JobSpy is not part of a full run: the LinkedIn agent already searches Li
 | Landing.jobs | `landing.jobs` | none | `sonnet` | `sites/landing.jobs.md` |
 | Dice | `dice` | none | `sonnet` | `sites/dice.md` |
 
-LinkedIn runs on Opus because it is the riskiest part (the user's own account, pace, blocks); the public sites
-run on Sonnet to save tokens. One LinkedIn agent per country means as many Opus agents as LinkedIn countries,
-and as many LinkedIn pages loading at once on the user's account.
+Every agent runs on Sonnet to save tokens. LinkedIn's browsing happens in the extension, with no model; its
+agent only judges the stored jobs, in about five steps.
 
 **Adding a site:** add it to `server/src/sites.ts` (its id, name, and the countries it really has jobs in: a
 Europe-only board lists the European codes from `countries.ts`, not `all`), add a row here, and add a
@@ -128,23 +131,21 @@ the user asks for a search, step 1 below fills only what the search needs.
      (`sites[].covers`: `all`, or the codes listed). A named country a site has no jobs in:
      `<Source>: no jobs in <country>`. A named country the user had turned off for a site is searched anyway,
      since they asked for it now: `<Source>: searched <country> because you asked, though it's off in Settings`.
-3. **Start one agent per source (LinkedIn: one per country) and the JobSpy agent, all in one message**, so
+3. **Start one agent per source and the JobSpy agent, all in one message**, so
    they run at the same time (a general-purpose agent, in the background, with `model` from the row's Model;
-   `sonnet` for JobSpy). Give each site the Agent brief below and the JobSpy agent the JobSpy brief, each with
-   only its own countries from step 2, by name (`countries` gives each code's name): each LinkedIn agent gets
-   its one country, and as its share of `limits.openPerRun` that number divided by the LinkedIn agents
-   (rounded down, at least 1). Don't search yourself meanwhile: wait until every agent has reported. If an agent
+   `sonnet` for JobSpy). Give each browser site the Agent brief below, LinkedIn the LinkedIn brief and the
+   JobSpy agent the JobSpy brief, each with only its own countries from step 2, by name (`countries` gives
+   each code's name). Don't search yourself meanwhile: wait until every agent has reported. If an agent
    fails or never reports, say so for its source in the report; don't redo its work unless the user asks.
 4. **Check for the same job saved twice.** Agents check the tracker before each save, but two can find the
    same job at the same moment. Call `list_jobs` (`brief: true`) again: if a job saved in this run has the same company and title
    (as Tracked jobs defines it) as another tracked job, `add_note` on the newer one:
    `Same job as "<title>" at <company> from <source>: <url>`, and list it in the report.
 5. **Close leftover tabs.** List the browser's tabs (Claude in Chrome: `tabs_context_mcp`) and close any tab
-   an agent left open, except LinkedIn tabs whose agents stopped on a block: leave those for the user.
+   an agent left open. The extension's LinkedIn tab isn't one of them: never touch it.
 6. **Report** to the user (in their language) from the agents' results, as two short tables: **Saved**
    (source, company, title, place, why) and **Skipped** (source, company, title, reason; "already saved from
-   LinkedIn" for a job tracked from another site), plus one line per country and source (one per LinkedIn
-   agent) with how many you
+   LinkedIn" for a job tracked from another site), plus one line per country and source with how many you
    looked at (each JobSpy board is its own source, from the JobSpy agent's `looked`; boards it says failed,
    too), the lines from step 2, and the possible duplicates from step 4. If an agent stopped early
    (`stopped`), say where and why first. End with the dashboard link http://127.0.0.1:4177/.
@@ -159,11 +160,10 @@ Search <Source> for jobs for the MY-Tracker user and save the ones that fit. You
 "Fit rules" and "Saving a job", then <absolute path of sites/<source>.md> (plus any file it points you to), and
 follow them. Search only <Source>.
 
-This run: countries <this source's countries from step 2, by name; LinkedIn: its one country> (search only
+This run: countries <this source's countries from step 2, by name> (search only
 these, even though get_search_settings lists more), job titles <profile titles | the ones the request gives>, posted within
 <settings | today / this week / this month>, limits <settings | what the request says, e.g. "save 20 per
-country">.<LinkedIn only: " Open at most <your share of limits.openPerRun> jobs in this run: other LinkedIn
-agents search the other countries on the same account at the same time.">
+country">.
 
 First load the tools you need (with ToolSearch if they are deferred): the my-tracker tools get_base_cv,
 get_search_settings, list_jobs, save_job and add_note, and the Claude in Chrome tools tabs_create_mcp,
@@ -171,10 +171,29 @@ tabs_close_mcp, navigate, javascript_tool and get_page_text. Then call get_base_
 list_jobs (brief: true) yourself. Only read the site: never apply, message, sign in, or change anything on it.
 
 Work only in a tab you create yourself, and close it when you are done. Other agents are searching other
-sites (and other LinkedIn countries) in other tabs of the same browser at the same time: never touch their
+sites in other tabs of the same browser at the same time: never touch their
 tabs.
 
 When you are done, reply with only the JSON result described under "Agent result".
+```
+
+## LinkedIn brief
+
+Fill in the `<...>` parts and send it as the LinkedIn agent's prompt:
+
+```
+Judge the LinkedIn jobs the MY-Tracker extension collected and save the ones that fit. Your instructions are in
+<absolute path of sites/linkedin-collected.md>: follow its Steps, with the "Shortlist rules", "Fit rules" and
+"Agent result" in <absolute path of this SKILL.md>. Use only the my-tracker tools: no browser.
+
+This run: countries <LinkedIn's countries from step 2, by name> (judge only jobs in these), limits <settings |
+what the request says>.
+
+First load the tools you need (with ToolSearch if they are deferred): the my-tracker tools get_base_cv,
+get_search_settings, list_linkedin_candidates, get_linkedin_candidate, save_linkedin_candidate and
+dismiss_linkedin_candidates.
+
+When you are done, reply with only the JSON result described under "Agent result" in SKILL.md.
 ```
 
 ## JobSpy brief
