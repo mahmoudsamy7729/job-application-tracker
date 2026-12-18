@@ -45,7 +45,7 @@ test('lists the tracker tools', () => withClient(async (client) => {
   assert.deepEqual(tools.map((t) => t.name).sort(), [
     'add_note', 'find_jobs_for_email', 'finish_setup', 'get_base_cv', 'get_job', 'get_search_settings', 'get_setup_status', 'import_cv_pdf', 'list_jobs', 'save_job', 'save_rating',
     'get_jobspy_candidate', 'save_jobspy_candidate', 'search_jobspy',
-    'list_linkedin_candidates', 'get_linkedin_candidate', 'save_linkedin_candidate', 'dismiss_linkedin_candidates',
+    'list_linkedin_candidates', 'get_linkedin_candidate', 'save_linkedin_candidate', 'dismiss_linkedin_candidates', 'request_linkedin_candidates',
     'save_tailored_cv', 'set_base_cv', 'set_profile', 'set_site_countries', 'set_target_countries', 'set_visa_needs', 'update_status',
   ].sort());
   for (const t of tools) assert.ok(t.description && t.description.length > 20, `${t.name} needs a description`);
@@ -428,4 +428,17 @@ test('LinkedIn candidate tools list, read, save and dismiss', () => withClient(a
   assert.deepEqual(json(await call(client, 'dismiss_linkedin_candidates', { refs: ['8000002'] })), { dismissed: 1 });
   assert.equal(json(await call(client, 'list_linkedin_candidates')).rows.length, 0);
   assert.equal((await call(client, 'get_linkedin_candidate', { ref: 'abc' })).isError, true);
+}));
+
+test('request_linkedin_candidates marks unopened cards for the next collection', () => withClient(async (client, repo, _dataDir, linkedin) => {
+  repo.setTargetCountries(['DE']);
+  repo.setProfile({ titles: ['AI Engineer'] }, 'user');
+  repo.setSearchLimits({ openPerCountry: 1 });
+  const { runId } = linkedin.startRun();
+  const card = (id: string, title: string) => ({ id, title, company: 'Acme ' + id, location: 'Berlin', posted: '', notes: '' });
+  linkedin.storeCards({ runId, country: 'DE', title: 'AI Engineer', cards: [card('8100001', 'AI Engineer'), card('8100002', 'Python Developer')] });
+  const listed = json(await call(client, 'list_linkedin_candidates'));
+  assert.deepEqual(listed.unopened.DE.rows.map((r: string[]) => r[0]), ['8100001', '8100002']);
+  assert.deepEqual(json(await call(client, 'request_linkedin_candidates', { refs: ['8100002'] })), { requested: 1 });
+  assert.deepEqual(json(await call(client, 'list_linkedin_candidates')).requested, { DE: 1 });
 }));

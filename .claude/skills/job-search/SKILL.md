@@ -87,7 +87,7 @@ through JobSpy is not part of a full run: the LinkedIn agent already searches Li
 | Dice | `dice` | none | `sonnet` | `sites/dice.md` |
 
 Every agent runs on Sonnet to save tokens. LinkedIn's browsing happens in the extension, with no model; its
-agent only judges the stored jobs, in about five steps.
+agent only judges the stored jobs and asks for promising unopened cards, in about six steps.
 
 **Adding a site:** add it to `server/src/sites.ts` (its id, name, and the countries it really has jobs in: a
 Europe-only board lists the European codes from `countries.ts`, not `all`), add a row here, and add a
@@ -190,8 +190,8 @@ This run: countries <LinkedIn's countries from step 2, by name> (judge only jobs
 what the request says>.
 
 First load the tools you need (with ToolSearch if they are deferred): the my-tracker tools get_base_cv,
-get_search_settings, list_linkedin_candidates, get_linkedin_candidate, save_linkedin_candidate and
-dismiss_linkedin_candidates.
+get_search_settings, list_linkedin_candidates, get_linkedin_candidate, save_linkedin_candidate,
+dismiss_linkedin_candidates and request_linkedin_candidates.
 
 When you are done, reply with only the JSON result described under "Agent result" in SKILL.md.
 ```

@@ -58,7 +58,8 @@ CREATE TABLE IF NOT EXISTS linkedin_candidates (
   skip         TEXT NOT NULL DEFAULT '',
   state        TEXT NOT NULL DEFAULT 'new',
   collected_at TEXT NOT NULL,
-  opened_at    TEXT
+  opened_at    TEXT,
+  requested    INTEGER NOT NULL DEFAULT 0
 );
 `;
 
@@ -73,5 +74,8 @@ export function openDb(path: string): DatabaseSync {
   // Collection runs made before countries shared openPerRun lack the count.
   const runCols = db.prepare('PRAGMA table_info(linkedin_runs)').all() as { name: string }[];
   if (!runCols.some((c) => c.name === 'countries')) db.exec('ALTER TABLE linkedin_runs ADD COLUMN countries INTEGER NOT NULL DEFAULT 1');
+  // Candidates stored before the assistant could request unopened ones lack the flag.
+  const candCols = db.prepare('PRAGMA table_info(linkedin_candidates)').all() as { name: string }[];
+  if (!candCols.some((c) => c.name === 'requested')) db.exec('ALTER TABLE linkedin_candidates ADD COLUMN requested INTEGER NOT NULL DEFAULT 0');
   return db;
 }

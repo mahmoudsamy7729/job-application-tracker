@@ -7,7 +7,7 @@ import { createLinkedinStore, pickToOpen, type LinkedinCard, type PickContext } 
 const card = (id: string, title = 'AI Engineer', company = 'Acme' + id): LinkedinCard =>
   ({ id, title, company, location: 'Berlin, Germany', posted: '1 day ago', notes: '' });
 const ctx = (over: Partial<PickContext> = {}): PickContext =>
-  ({ keyword: 'AI Engineer', yearsExperience: 3, isTracked: () => false, seen: new Set(), budget: 10, ...over });
+  ({ keyword: 'AI Engineer', yearsExperience: 3, isTracked: () => false, seen: new Set(), requested: new Set(), budget: 10, ...over });
 
 /** A tracker with Germany (and the Netherlands, turned off for LinkedIn) and two titles. */
 function setup(now = { at: new Date('2026-12-18T10:00:00Z') }) {
@@ -20,13 +20,32 @@ function setup(now = { at: new Date('2026-12-18T10:00:00Z') }) {
   return { db, repo, store, now };
 }
 
-test('pickToOpen drops level, aggregator, applied and off-title cards, then ranks by keyword words', () => {
+test('pickToOpen drops aggregator, applied and off-title cards, ranks by keyword words, and puts senior titles last', () => {
   const r = pickToOpen([
     card('1', 'Principal AI Engineer'), card('2', 'Team Lead AI'), card('3', 'AI Engineer', 'Jobgether'),
     card('4', 'Sales Manager'), { ...card('5'), notes: 'Applied' }, card('6', 'Machine Learning Engineer'), card('7', 'AI Engineer'),
   ], ctx());
-  assert.deepEqual(r.open, ['7', '6']);
-  assert.deepEqual(r.skipped, { 1: 'level', 2: 'level', 3: 'aggregator', 4: 'off-title', 5: 'applied' });
+  assert.deepEqual(r.open, ['7', '6', '1', '2']);
+  assert.deepEqual(r.skipped, { 3: 'aggregator', 4: 'off-title', 5: 'applied' });
+});
+
+test('pickToOpen gives a senior title the budget only after the others, and says why it was left', () => {
+  const r = pickToOpen([card('1', 'Principal AI Engineer'), card('2', 'ML Engineer'), card('3', 'AI Engineer')], ctx({ budget: 2 }));
+  assert.deepEqual(r.open, ['3', '2']);
+  assert.deepEqual(r.skipped, { 1: 'level' });
+});
+
+test('pickToOpen opens requested cards first, even off-title, senior or from an aggregator', () => {
+  const requested = new Set(['1', '2', '3']);
+  const r = pickToOpen([card('9', 'AI Engineer'), card('1', 'Python Developer'), card('2', 'Head of AI'), card('3', 'AI Engineer', 'Jobgether')],
+    ctx({ budget: 3, requested }));
+  assert.deepEqual(r.open, ['1', '2', '3']);
+  assert.deepEqual(r.skipped, { 9: 'budget' });
+});
+
+test('pickToOpen never opens a requested card that is tracked or applied', () => {
+  const r = pickToOpen([{ ...card('1'), notes: 'Applied' }, card('2')], ctx({ requested: new Set(['1', '2']), isTracked: (c) => c.id === '2' }));
+  assert.deepEqual(r.open, []);
 });
 
 test('pickToOpen keeps senior titles when yearsExperience is null or high enough', () => {
@@ -139,7 +158,9 @@ function collected() {
 
 test('list is empty before any run', () => {
   const { store } = setup();
-  assert.deepEqual(store.list(), { run: null, columns: ['ref', 'country', 'title', 'company', 'location', 'posted', 'signals'], rows: [], notOpened: {} });
+  assert.deepEqual(store.list(), {
+    run: null, columns: ['ref', 'country', 'title', 'company', 'location', 'posted', 'signals'], rows: [], notOpened: {}, unopened: {}, requested: {},
+  });
 });
 
 test('list shows opened candidates only, with the last run', () => {
@@ -199,6 +220,7 @@ test('a card skipped for budget is opened by a later run', () => {
   repo.setSearchLimits({ openPerCountry: 1 });
   const first = store.startRun();
   assert.deepEqual(store.storeCards({ runId: first.runId, country: 'DE', title: 'AI Engineer', cards: [card('9200001'), card('9200002')] }).open, ['9200001']);
+  store.storeDetails({ runId: first.runId, id: '9200001', header: [], description: 'Read.' });
   const second = store.startRun();
   assert.deepEqual(store.storeCards({ runId: second.runId, country: 'DE', title: 'AI Engineer', cards: [card('9200001'), card('9200002')] }).open, ['9200002']);
 });
@@ -230,4 +252,43 @@ test('list rows carry the country, and notOpened is per country', () => {
   assert.deepEqual(r.columns, ['ref', 'country', 'title', 'company', 'location', 'posted', 'signals']);
   assert.deepEqual(r.rows[0], ['7000001', 'DE', 'AI Engineer', 'Acme7000001', 'Berlin, Germany', '1 day ago', '']);
   assert.deepEqual(r.notOpened, { DE: { 'off-title': 1, unread: 1 } });
+});
+
+test('a requested card is opened first in the next collection, within the country budget', () => {
+  const { repo, store } = setup();
+  repo.setSearchLimits({ openPerCountry: 1 });
+  const page = [card('9500001'), card('9500002', 'Python Developer')];
+  const first = store.startRun();
+  assert.deepEqual(store.storeCards({ runId: first.runId, country: 'DE', title: 'AI Engineer', cards: page }).open, ['9500001']);
+  store.storeDetails({ runId: first.runId, id: '9500001', header: [], description: 'Read.' });
+  assert.deepEqual(store.request(['9500002']), { requested: 1 });
+  const second = store.startRun();
+  assert.deepEqual(store.storeCards({ runId: second.runId, country: 'DE', title: 'AI Engineer', cards: page }).open, ['9500002']);
+  store.storeDetails({ runId: second.runId, id: '9500002', header: [], description: 'Python services.' });
+  assert.deepEqual(store.list().requested, {});
+});
+
+test('request takes only unopened, undecided candidates', () => {
+  const { store } = collected();
+  assert.deepEqual(store.request(['7000001', '7999999', '7000003']), { requested: 1 });
+});
+
+test('a job picked but never read is opened by the next collection', () => {
+  const { store } = collected();
+  const { runId } = store.startRun();
+  assert.deepEqual(store.storeCards({ runId, country: 'DE', title: 'AI Engineer', cards: [card('7000002')] }).open, ['7000002']);
+});
+
+test('list shows each country\'s unopened cards, leaving requested ones out and counting them', () => {
+  const { store } = collected();
+  assert.deepEqual(store.list().unopened, {
+    DE: { columns: ['ref', 'title', 'company', 'location', 'why'], rows: [
+      ['7000002', 'AI Engineer', 'Acme7000002', 'Berlin, Germany', 'unread'],
+      ['7000003', 'Sales Manager', 'Acme7000003', 'Berlin, Germany', 'off-title'],
+    ] },
+  });
+  store.request(['7000003']);
+  const r = store.list();
+  assert.deepEqual(r.unopened.DE.rows.map((row: string[]) => row[0]), ['7000002']);
+  assert.deepEqual(r.requested, { DE: 1 });
 });
