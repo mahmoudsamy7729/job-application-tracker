@@ -24,7 +24,48 @@ export type JobspyInput = { site: Query['site']; country: string; title: string;
 const row = z.object({
   title: z.string().trim().min(1), company: z.string().trim().min(1), url: z.string(),
   location: z.string(), description: z.string(), date: z.string(),
+  // The employer's own apply link, when the board knows it.
+  directUrl: z.string().default(''),
 });
+
+// Hiring platforms that boards (Indeed) sometimes list as the company, and where their links name the employer:
+// in the subdomain (kyndryl.avature.net) or in the first path segment (jobs.lever.co/acme).
+const PLATFORMS: { names: string[]; host: RegExp; from: 'host' | 'path' }[] = [
+  { names: ['avature'], host: /^([\w-]+)\.avature\.net$/, from: 'host' },
+  { names: ['workday'], host: /^([\w-]+)\.wd\d+\.myworkday(?:jobs|site)\.com$/, from: 'host' },
+  { names: ['teamtailor'], host: /^([\w-]+)\.teamtailor\.com$/, from: 'host' },
+  { names: ['recruitee'], host: /^([\w-]+)\.recruitee\.com$/, from: 'host' },
+  { names: ['bamboohr'], host: /^([\w-]+)\.bamboohr\.com$/, from: 'host' },
+  { names: ['personio'], host: /^([\w-]+)\.jobs\.personio\.(?:de|com)$/, from: 'host' },
+  { names: ['icims'], host: /^(?:careers-)?([\w-]+)\.icims\.com$/, from: 'host' },
+  { names: ['greenhouse'], host: /^(?:job-)?boards(?:\.eu)?\.greenhouse\.io$/, from: 'path' },
+  { names: ['lever'], host: /^jobs(?:\.eu)?\.lever\.co$/, from: 'path' },
+  { names: ['ashby'], host: /^jobs\.ashbyhq\.com$/, from: 'path' },
+  { names: ['smartrecruiters'], host: /^jobs\.smartrecruiters\.com$/, from: 'path' },
+  { names: ['workable'], host: /^apply\.workable\.com$/, from: 'path' },
+];
+const GENERIC_LABELS = new Set(['www', 'jobs', 'careers', 'apply']);
+
+/** The employer, when the board gave the hiring platform's name instead: from the platform link's subdomain or
+ * path, spelled as the description spells it ("Kyndryl"), else in title case ("acme-corp" → "Acme Corp"). */
+export function employerName(company: string, directUrl: string, description: string) {
+  const name = company.trim().toLowerCase().replace(/[\s,.]+(inc|ltd|llc|gmbh)?\.?$/, '');
+  let url: URL;
+  try { url = new URL(directUrl); } catch { return company; }
+  const host = url.hostname.toLowerCase();
+  for (const p of PLATFORMS) {
+    if (!p.names.includes(name)) continue;
+    const match = p.host.exec(host);
+    if (!match) continue;
+    const slug = decodeURIComponent((p.from === 'host' ? match[1] : url.pathname.split('/')[1]) ?? '').toLowerCase();
+    const words = slug.split(/[-_]+/).filter(Boolean);
+    if (!words.length || GENERIC_LABELS.has(slug)) return company;
+    const escaped = words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const spelled = new RegExp(String.raw`\b${escaped.join(String.raw`[\s-]?`)}\b`, 'i').exec(description)?.[0];
+    return spelled ?? words.map(w => w[0]!.toUpperCase() + w.slice(1)).join(' ');
+  }
+  return company;
+}
 type Candidate = z.infer<typeof row> & { source: string; ref: string; signals: string; country: string };
 // Short refs keep cards small. The prefix changes on each server start, so a ref from before a restart is unknown, never another job.
 const REF_TAG = String.fromCharCode(97 + randomInt(26), 97 + randomInt(26));
@@ -120,7 +161,8 @@ export async function searchJobspy(repo: JobsRepo, q: Query, fetchRows: (input: 
       if (!parsed.success) continue;
       let url: string;
       try { url = normalizeUrl(parsed.data.url); } catch { continue; }
-      jobs.push({ ...parsed.data, url, source: q.site, ref: REF_TAG + nextRef++, signals: signals(parsed.data.description), country: country.name });
+      const company = employerName(parsed.data.company, parsed.data.directUrl, parsed.data.description);
+      jobs.push({ ...parsed.data, company, url, source: q.site, ref: REF_TAG + nextRef++, signals: signals(parsed.data.description), country: country.name });
       if (jobs.length >= limit) break;
     }
     const fetched = response.jobs.length;
