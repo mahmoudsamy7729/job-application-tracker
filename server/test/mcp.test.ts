@@ -9,15 +9,17 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { createApp } from '../src/http.ts';
 import { openDb } from '../src/db.ts';
 import { createJobsRepo } from '../src/jobs.ts';
+import { createLinkedinStore } from '../src/linkedin.ts';
 
 type ToolResult = { content: { type: string; text: string }[]; isError?: boolean };
 
 async function withClient(
   fn: (client: Client, repo: ReturnType<typeof createJobsRepo>, dataDir: string) => Promise<void>, clock?: () => Date,
 ) {
-  const repo = createJobsRepo(openDb(':memory:'), clock);
+  const db = openDb(':memory:');
+  const repo = createJobsRepo(db, clock);
   const dataDir = join(mkdtempSync(join(tmpdir(), 'my-tracker-data-')), 'data');
-  const server = createApp({ repo, cvDir: tmpdir(), dataDir }).listen(0, '127.0.0.1');
+  const server = createApp({ repo, cvDir: tmpdir(), dataDir, linkedin: createLinkedinStore(db, repo) }).listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
   const { port } = server.address() as AddressInfo;
   const client = new Client({ name: 'test', version: '1.0.0' });

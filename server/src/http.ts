@@ -8,8 +8,9 @@ import { createMcpServer } from './mcp.ts';
 import { COUNTRIES } from './countries.ts';
 import { SITES } from './sites.ts';
 import { CV_PDF_MAX, CV_PDF_NAME, listTailoredCvs, storeBaseCvPdf } from './cv.ts';
+import type { LinkedinStore } from './linkedin.ts';
 
-export type AppDeps = { repo: JobsRepo; cvDir: string; dataDir: string };
+export type AppDeps = { repo: JobsRepo; cvDir: string; dataDir: string; linkedin: LinkedinStore };
 
 export { CV_PDF_NAME };
 
@@ -17,7 +18,7 @@ export { CV_PDF_NAME };
  * Where first-run setup stands (the dashboard wizard and Claude's /setup), with `left`: the steps still open,
  * in plain words.
  */
-export function setupStatus({ repo, dataDir }: AppDeps) {
+export function setupStatus({ repo, dataDir }: Pick<AppDeps, 'repo' | 'dataDir'>) {
   const s = repo.getSetupState();
   const pdf = existsSync(join(dataDir, CV_PDF_NAME));
   const text = repo.getBaseCv() !== null;
@@ -325,6 +326,24 @@ export function createApp(deps: AppDeps): express.Express {
   });
 
   // MCP, stateless: a fresh server + transport per request.
+  // The extension's LinkedIn collector: a plan, each results page's cards (answered with the ids to open), each
+  // opened job, and how the run ended.
+  const linkedinRoute = (fn: (req: Request) => unknown, created = false) => (req: Request, res: Response) => {
+    try {
+      res.status(created ? 201 : 200).json(fn(req));
+    } catch (e) {
+      if (e instanceof NotFoundError) res.status(404).json({ error: e.message });
+      else badRequest(res, e);
+    }
+  };
+  app.post('/api/linkedin/runs', linkedinRoute(() => deps.linkedin.startRun(), true));
+  app.post('/api/linkedin/cards', linkedinRoute((req) => deps.linkedin.storeCards(req.body ?? {})));
+  app.post('/api/linkedin/details', linkedinRoute((req) => deps.linkedin.storeDetails(req.body ?? {})));
+  app.put('/api/linkedin/runs/:runId', linkedinRoute((req) => {
+    deps.linkedin.finishRun({ ...(req.body ?? {}), runId: String(req.params.runId) });
+    return { ok: true };
+  }));
+
   app.post('/mcp', async (req, res) => {
     const server = createMcpServer(deps);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });

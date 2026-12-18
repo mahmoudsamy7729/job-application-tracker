@@ -9,6 +9,7 @@ import { tailoredCvPath } from '../src/cv.ts';
 import { createApp } from '../src/http.ts';
 import { openDb } from '../src/db.ts';
 import { createJobsRepo } from '../src/jobs.ts';
+import { createLinkedinStore } from '../src/linkedin.ts';
 import { COUNTRIES } from '../src/countries.ts';
 
 const EXT = 'chrome-extension://abcdefghijklmnop';
@@ -17,10 +18,11 @@ const job = { title: 'Backend Engineer', company: 'Acme', url: 'https://www.link
 async function withServer(
   fn: (base: string, repo: ReturnType<typeof createJobsRepo>, cvDir: string, dataDir: string) => Promise<void>, cvPrefix = 'my-tracker-cv-',
 ) {
-  const repo = createJobsRepo(openDb(':memory:'));
+  const db = openDb(':memory:');
+  const repo = createJobsRepo(db);
   const cvDir = mkdtempSync(join(tmpdir(), cvPrefix));
   const dataDir = join(mkdtempSync(join(tmpdir(), 'my-tracker-data-')), 'data');
-  const server = createApp({ repo, cvDir, dataDir }).listen(0, '127.0.0.1');
+  const server = createApp({ repo, cvDir, dataDir, linkedin: createLinkedinStore(db, repo) }).listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
   const { port } = server.address() as AddressInfo;
   try {
@@ -484,4 +486,36 @@ test('every supported country has a flag the dashboard can load', () => withServ
     assert.match(res.headers.get('content-type') ?? '', /^image\/svg\+xml/, c.code);
     assert.match(await res.text(), /^<svg/, c.code);
   }
+}));
+
+test('LinkedIn collector endpoints: plan, cards, details, finish', () => withServer(async (base, repo) => {
+  repo.setTargetCountries(['DE']);
+  repo.setProfile({ titles: ['AI Engineer'] }, 'user');
+  const send = (method: string, path: string, body: unknown, origin = EXT) =>
+    fetch(`${base}/api/linkedin${path}`, { method, headers: { 'content-type': 'application/json', origin }, body: JSON.stringify(body) });
+  const started = await send('POST', '/runs', {});
+  assert.equal(started.status, 201);
+  const plan = await started.json();
+  assert.equal(plan.searches.length, 1);
+  const card = (id: string) => ({ id, title: 'AI Engineer', company: 'Acme ' + id, location: 'Berlin', posted: '1 day ago', notes: '' });
+  const cards = await send('POST', '/cards', { runId: plan.runId, country: 'DE', title: 'AI Engineer', cards: [card('4100001'), card('4100002')] });
+  assert.deepEqual(await cards.json(), { stored: 2, open: ['4100001', '4100002'] });
+  const details = await send('POST', '/details', { runId: plan.runId, id: '4100001', header: ['Berlin, Germany · 1 day ago'], description: 'Python agents.' });
+  assert.equal(details.status, 200);
+  assert.equal(typeof (await details.json()).signals, 'string');
+  const unknown = await send('POST', '/details', { runId: plan.runId, id: '4199999', header: [], description: 'x' });
+  assert.equal(unknown.status, 404);
+  const empty = await send('POST', '/details', { runId: plan.runId, id: '4100002', header: [], description: ' ' });
+  assert.equal(empty.status, 400);
+  const finished = await send('PUT', `/runs/${plan.runId}`, { state: 'stopped', stopped: 'Germany × AI Engineer page 2' });
+  assert.deepEqual(await finished.json(), { ok: true });
+  assert.equal((await send('PUT', '/runs/nope', { state: 'done' })).status, 404);
+  assert.equal((await send('POST', '/runs', {}, 'https://evil.example')).status, 403);
+}));
+
+test('LinkedIn collector refuses to start without titles', () => withServer(async (base, repo) => {
+  repo.setTargetCountries(['DE']);
+  const res = await fetch(`${base}/api/linkedin/runs`, { method: 'POST', headers: { 'content-type': 'application/json', origin: EXT }, body: '{}' });
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).error, /job titles/);
 }));
