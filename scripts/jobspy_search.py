@@ -96,6 +96,8 @@ def search(query):
             "title": job.get("title") or "",
             "company": job.get("company") or "",
             "url": job.get("job_url") or "",
+            # Names the employer when the board lists the hiring platform (Avature, Workday...) as the company.
+            "directUrl": job.get("job_url_direct") or "",
             "location": job.get("location") or "",
             "date": (job.get("date_posted") or "")[:10],
             "description": job.get("description") or "",

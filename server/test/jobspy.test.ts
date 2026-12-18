@@ -152,3 +152,26 @@ test('cards are small: 15 by default, the searched country left out of the place
   assert.match(read.cut!, /more characters/);
   assert.equal(readJobspyCandidate(repo, card.ref, true).description, long);
 });
+test('a job posted through a hiring platform keeps the employer, not the platform, as its company', async () => {
+  const repo = createJobsRepo(openDb(':memory:'));
+  repo.setTargetCountries(['DE']);
+  const jobs = [
+    { ...listing, company: 'Avature', url: 'https://example.com/a',
+      directUrl: 'https://kyndryl.avature.net/careersmarketplace/JobDetail?jobId=15836&source=Indeed',
+      description: 'Who We Are At Kyndryl, we run mission-critical systems.' },
+    { ...listing, company: 'Workday', title: 'Backend Engineer', url: 'https://example.com/b',
+      directUrl: 'https://acme-corp.wd3.myworkdayjobs.com/en-US/Careers/job/Berlin/Engineer_R1' },
+    { ...listing, company: 'Greenhouse', title: 'Data Engineer', url: 'https://example.com/c',
+      directUrl: 'https://job-boards.greenhouse.io/northline/jobs/123', description: 'Join NorthLine today.' },
+    // A platform hiring for itself stays as it is.
+    { ...listing, company: 'Avature', title: 'Platform Engineer', url: 'https://example.com/d',
+      directUrl: 'https://www.avature.net/careers/123' },
+    { ...listing, company: 'Veeam Software', title: 'Sales Engineer', url: 'https://example.com/e',
+      directUrl: 'https://careers.veeam.com/job/1' },
+  ];
+  const { results } = await parse(searchJobspy(repo, query, async () => ({ jobs })));
+  assert.deepEqual(Object.fromEntries(results.map(r => [r.title, r.company])), {
+    Engineer: 'Kyndryl', 'Backend Engineer': 'Acme Corp', 'Data Engineer': 'NorthLine',
+    'Platform Engineer': 'Avature', 'Sales Engineer': 'Veeam Software',
+  });
+});
