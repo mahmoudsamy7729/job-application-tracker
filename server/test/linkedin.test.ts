@@ -126,3 +126,59 @@ test('finishRun records stopped and startRun prunes candidates older than 14 day
   assert.equal((db.prepare('SELECT COUNT(*) AS n FROM linkedin_candidates').get() as { n: number }).n, 0);
   assert.equal((db.prepare('SELECT COUNT(*) AS n FROM linkedin_runs').get() as { n: number }).n, 1);
 });
+
+/** A run with two granted cards (the first opened) and one off-title card. */
+function collected() {
+  const s = setup();
+  const { runId } = s.store.startRun();
+  s.store.storeCards({ runId, country: 'DE', title: 'AI Engineer', cards: [card('7000001'), card('7000002'), card('7000003', 'Sales Manager')] });
+  s.store.storeDetails({ runId, id: '7000001', header: ['Berlin, Germany · 1 day ago'], description: 'Python agents. ' + 'x'.repeat(7000) });
+  return { ...s, runId };
+}
+
+test('list is empty before any run', () => {
+  const { store } = setup();
+  assert.deepEqual(store.list(), { run: null, columns: ['ref', 'title', 'company', 'location', 'posted', 'signals'], rows: [], notOpened: {} });
+});
+
+test('list shows opened candidates only, with the last run', () => {
+  const { store } = collected();
+  const r = store.list();
+  assert.equal(r.run?.state, 'running');
+  assert.equal(r.run?.startedAt, '2026-12-18T10:00:00.000Z');
+  assert.deepEqual(r.rows, [['7000001', 'AI Engineer', 'Acme7000001', 'Berlin, Germany', '1 day ago', '']]);
+  assert.deepEqual(r.notOpened, { 'off-title': 1, unread: 1 });
+});
+
+test('list leaves out jobs saved meanwhile', () => {
+  const { repo, store } = collected();
+  repo.upsert({ title: 'AI Engineer', company: 'Acme7000001', url: 'https://www.linkedin.com/jobs/view/7000001/' });
+  assert.deepEqual(store.list().rows, []);
+});
+
+test('save creates the job with the note once and dismiss hides the rest', () => {
+  const { repo, store, runId } = collected();
+  const saved = store.save('7000001', 'Why it fits: Python agents.');
+  assert.equal(saved.created, true);
+  const job = repo.get(saved.id)!;
+  assert.deepEqual([job.source, job.url, job.location, job.status], ['linkedin', 'https://www.linkedin.com/jobs/view/7000001/', 'Berlin, Germany', 'saved']);
+  assert.match(job.description, /^Python agents\. x{7000}$/);
+  assert.equal(job.events.filter(e => e.type === 'note').length, 1);
+  assert.deepEqual(store.save('7000001', 'again'), { created: false, id: saved.id });
+  store.storeDetails({ runId, id: '7000002', header: [], description: 'Other job.' });
+  assert.deepEqual(store.dismiss(['7000002', '7999999']), { dismissed: 1 });
+  assert.deepEqual(store.list().rows, []);
+  assert.throws(() => store.save('7000003'), /not opened/);
+});
+
+test('read trims and full shows everything', () => {
+  const { store } = collected();
+  const short = store.read('7000001');
+  assert.equal(short.url, 'https://www.linkedin.com/jobs/view/7000001/');
+  assert.ok(short.description.length <= 6000);
+  assert.match(short.cut!, /more characters not shown/);
+  const full = store.read('7000001', true);
+  assert.equal(full.description.length, 'Python agents. '.length + 7000);
+  assert.equal(full.cut, undefined);
+  assert.throws(() => store.read('7999999'), NotFoundError);
+});

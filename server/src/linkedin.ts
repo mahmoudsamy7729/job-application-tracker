@@ -4,8 +4,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { COUNTRIES } from './countries.ts';
 import { type JobsRepo, NotFoundError, type PostedWithin, ValidationError } from './jobs.ts';
-import { signals } from './posting.ts';
-import { roleIndex } from './roles.ts';
+import { signals, trimPosting } from './posting.ts';
+import { roleIndex, sameRole } from './roles.ts';
 
 /** LinkedIn's f_TPR value for each "posted within" choice. */
 export const POSTED_WITHIN_PARAM: Record<PostedWithin, string> = { day: 'r86400', week: 'r604800', month: 'r2592000' };
@@ -52,6 +52,10 @@ export function pickToOpen(cards: LinkedinCard[], ctx: PickContext) {
   return { open, skipped };
 }
 
+type CandidateRow = {
+  id: string; run_id: string; country: string; keyword: string; title: string; company: string; location: string; posted: string;
+  notes: string; header: string; description: string; signals: string; skip: string; state: string; collected_at: string; opened_at: string | null;
+};
 type RunRow = { id: string; started_at: string; finished_at: string | null; state: string; stopped: string | null; opened: string };
 
 export function createLinkedinStore(db: DatabaseSync, repo: JobsRepo, clock: () => Date = () => new Date()) {
@@ -64,6 +68,12 @@ export function createLinkedinStore(db: DatabaseSync, repo: JobsRepo, clock: () 
   const tracked = () => {
     const roles = roleIndex(repo.list());
     return (c: LinkedinCard) => !!repo.findByUrl(viewUrl(c.id)) || roles.has(c);
+  };
+  const opened = (ref: string) => {
+    const c = db.prepare('SELECT * FROM linkedin_candidates WHERE id = ?').get(String(ref)) as CandidateRow | undefined;
+    if (!c) throw new NotFoundError('unknown LinkedIn candidate; collect again');
+    if (!c.description) throw new ValidationError('this candidate was not opened, so it has no description');
+    return c;
   };
   const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
@@ -142,6 +152,58 @@ export function createLinkedinStore(db: DatabaseSync, repo: JobsRepo, clock: () 
       if (input.state !== 'done' && input.state !== 'stopped') throw new ValidationError('state must be done or stopped');
       db.prepare('UPDATE linkedin_runs SET state = ?, stopped = ?, finished_at = ? WHERE id = ?')
         .run(input.state, input.state === 'stopped' ? text(input.stopped, 300) || 'stopped' : null, now(), input.runId);
+    },
+
+    /** The opened, undecided candidates not tracked meanwhile, as compact rows, with the last run and why cards weren't opened. */
+    list() {
+      const last = db.prepare('SELECT * FROM linkedin_runs ORDER BY started_at DESC LIMIT 1').get() as RunRow | undefined;
+      const isTracked = tracked();
+      const rows = (db.prepare(`SELECT c.* FROM linkedin_candidates c LEFT JOIN linkedin_runs r ON r.id = c.run_id
+        WHERE c.state = 'new' AND c.description != '' ORDER BY r.started_at DESC, c.rowid`).all() as CandidateRow[])
+        .filter(c => !isTracked(c))
+        .map(c => [c.id, c.title, c.company, c.location, c.posted, c.signals]);
+      const notOpened: Record<string, number> = {};
+      if (last) {
+        const skipped = db.prepare(`SELECT CASE WHEN skip = '' THEN 'unread' ELSE skip END AS reason, COUNT(*) AS n
+          FROM linkedin_candidates WHERE run_id = ? AND description = '' GROUP BY 1`).all(last.id) as { reason: string; n: number }[];
+        for (const { reason, n } of skipped) notOpened[reason] = n;
+      }
+      return {
+        run: last ? { startedAt: last.started_at, finishedAt: last.finished_at, state: last.state, stopped: last.stopped } : null,
+        columns: ['ref', 'title', 'company', 'location', 'posted', 'signals'] as const,
+        rows,
+        notOpened,
+      };
+    },
+
+    /** An opened candidate to judge: its text trimmed for reading (`full` keeps every line). */
+    read(ref: string, full = false) {
+      const c = opened(ref);
+      const read = full ? { text: c.description, cut: 0 } : trimPosting(c.description);
+      return { title: c.title, company: c.company, location: c.location, posted: c.posted, url: viewUrl(c.id), signals: c.signals,
+        header: JSON.parse(c.header) as string[], description: read.text,
+        ...(read.cut ? { cut: `${read.cut} more characters not shown (full: true shows them); saving keeps the whole text` } : {}) };
+    },
+
+    /** Saves an opened candidate as unapplied with its whole description, and the note when the job is new. */
+    save(ref: string, note?: string) {
+      const c = opened(ref);
+      const url = viewUrl(c.id);
+      const existing = repo.findByUrl(url) ?? repo.list().find(j => sameRole(j, c));
+      db.prepare("UPDATE linkedin_candidates SET state = 'saved' WHERE id = ?").run(c.id);
+      if (existing) return { created: false, id: existing.id };
+      const result = repo.upsert({ title: c.title, company: c.company, url, location: c.location, description: c.description,
+        source: 'linkedin', applied: false });
+      if (result.created && note?.trim()) repo.addEvent(result.job.id, 'note', note.trim());
+      return { created: result.created, id: result.job.id };
+    },
+
+    /** Hides candidates that don't fit, so later runs neither list nor open them again. */
+    dismiss(refs: string[]) {
+      const update = db.prepare("UPDATE linkedin_candidates SET state = 'dismissed' WHERE id = ? AND state = 'new'");
+      let dismissed = 0;
+      for (const ref of refs) dismissed += Number(update.run(String(ref)).changes);
+      return { dismissed };
     },
   };
 }

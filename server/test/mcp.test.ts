@@ -9,23 +9,24 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { createApp } from '../src/http.ts';
 import { openDb } from '../src/db.ts';
 import { createJobsRepo } from '../src/jobs.ts';
-import { createLinkedinStore } from '../src/linkedin.ts';
+import { createLinkedinStore, type LinkedinStore } from '../src/linkedin.ts';
 
 type ToolResult = { content: { type: string; text: string }[]; isError?: boolean };
 
 async function withClient(
-  fn: (client: Client, repo: ReturnType<typeof createJobsRepo>, dataDir: string) => Promise<void>, clock?: () => Date,
+  fn: (client: Client, repo: ReturnType<typeof createJobsRepo>, dataDir: string, linkedin: LinkedinStore) => Promise<void>, clock?: () => Date,
 ) {
   const db = openDb(':memory:');
   const repo = createJobsRepo(db, clock);
   const dataDir = join(mkdtempSync(join(tmpdir(), 'my-tracker-data-')), 'data');
-  const server = createApp({ repo, cvDir: tmpdir(), dataDir, linkedin: createLinkedinStore(db, repo) }).listen(0, '127.0.0.1');
+  const linkedin = createLinkedinStore(db, repo);
+  const server = createApp({ repo, cvDir: tmpdir(), dataDir, linkedin }).listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
   const { port } = server.address() as AddressInfo;
   const client = new Client({ name: 'test', version: '1.0.0' });
   await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`)));
   try {
-    await fn(client, repo, dataDir);
+    await fn(client, repo, dataDir, linkedin);
   } finally {
     await client.close();
     server.close();
@@ -44,6 +45,7 @@ test('lists the tracker tools', () => withClient(async (client) => {
   assert.deepEqual(tools.map((t) => t.name).sort(), [
     'add_note', 'find_jobs_for_email', 'finish_setup', 'get_base_cv', 'get_job', 'get_search_settings', 'get_setup_status', 'import_cv_pdf', 'list_jobs', 'save_job', 'save_rating',
     'get_jobspy_candidate', 'save_jobspy_candidate', 'search_jobspy',
+    'list_linkedin_candidates', 'get_linkedin_candidate', 'save_linkedin_candidate', 'dismiss_linkedin_candidates',
     'save_tailored_cv', 'set_base_cv', 'set_profile', 'set_site_countries', 'set_target_countries', 'set_visa_needs', 'update_status',
   ].sort());
   for (const t of tools) assert.ok(t.description && t.description.length > 20, `${t.name} needs a description`);
@@ -405,4 +407,25 @@ test('get_search_settings gives where each site has jobs', () => withClient(asyn
   const { sites } = json(await call(client, 'get_search_settings'));
   assert.equal(sites[0].covers, 'all');
   assert.deepEqual(sites[2].covers, ['DE', 'GB', 'FR', 'CH']);
+}));
+
+test('LinkedIn candidate tools list, read, save and dismiss', () => withClient(async (client, repo, _dataDir, linkedin) => {
+  const { tools } = await client.listTools();
+  for (const name of ['list_linkedin_candidates', 'get_linkedin_candidate', 'save_linkedin_candidate', 'dismiss_linkedin_candidates']) {
+    assert.ok(tools.some(t => t.name === name), name);
+  }
+  repo.setTargetCountries(['DE']);
+  repo.setProfile({ titles: ['AI Engineer'] }, 'user');
+  const { runId } = linkedin.startRun();
+  const card = (id: string) => ({ id, title: 'AI Engineer', company: 'Acme ' + id, location: 'Berlin', posted: '', notes: '' });
+  linkedin.storeCards({ runId, country: 'DE', title: 'AI Engineer', cards: [card('8000001'), card('8000002')] });
+  linkedin.storeDetails({ runId, id: '8000001', header: [], description: 'Python agents.' });
+  linkedin.storeDetails({ runId, id: '8000002', header: [], description: 'Java.' });
+  assert.equal(json(await call(client, 'list_linkedin_candidates')).rows.length, 2);
+  assert.match(json(await call(client, 'get_linkedin_candidate', { ref: '8000001' })).description, /Python agents/);
+  const saved = json(await call(client, 'save_linkedin_candidate', { ref: '8000001', note: 'Why it fits: Python.' }));
+  assert.equal(saved.created, true);
+  assert.deepEqual(json(await call(client, 'dismiss_linkedin_candidates', { refs: ['8000002'] })), { dismissed: 1 });
+  assert.equal(json(await call(client, 'list_linkedin_candidates')).rows.length, 0);
+  assert.equal((await call(client, 'get_linkedin_candidate', { ref: 'abc' })).isError, true);
 }));
