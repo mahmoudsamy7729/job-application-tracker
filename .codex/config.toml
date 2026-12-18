@@ -21,3 +21,15 @@ approval_mode = "approve"
 
 [mcp_servers.my-tracker.tools.get_jobspy_candidate]
 approval_mode = "approve"
+
+[mcp_servers.my-tracker.tools.list_linkedin_candidates]
+approval_mode = "approve"
+
+[mcp_servers.my-tracker.tools.get_linkedin_candidate]
+approval_mode = "approve"
+
+[mcp_servers.my-tracker.tools.save_linkedin_candidate]
+approval_mode = "approve"
+
+[mcp_servers.my-tracker.tools.dismiss_linkedin_candidates]
+approval_mode = "approve"

@@ -45,7 +45,7 @@ To start at login instead, after installing dependencies run `powershell -Execut
 | `$tracker-jobs Tailor my CV for the Northline job` | Create a separate PDF version for a tracked role. |
 | `$tracker-jobs Review Gmail replies from this week and suggest updates` | Use Gmail connected to Codex. Ask explicitly to apply the changes. |
 
-Use @Chrome in the desktop app with its Chrome integration connected. The MY-Tracker extension is for manual saves. Browser availability, sign-in and parallel workers depend on the session. Without parallel workers the search runs sequentially. Do not assume Claude's Brave connection transfers to Codex.
+Use @Chrome in the desktop app with its Chrome integration connected. The MY-Tracker extension is for manual saves and for collecting LinkedIn jobs (Daily use below); the job search judges those without a browser. Browser availability, sign-in and parallel workers depend on the session. Without parallel workers the search runs sequentially. Do not assume Claude's Brave connection transfers to Codex.
 
 Check `codex mcp get my-tracker` from the trusted project if you use the CLI. If the server is healthy but `set_site_countries` is missing, restart the old server from this checkout (for the login launcher, sign out and back in), then start a fresh chat. A missing project registration usually means the wrong folder or an untrusted project.
 
@@ -90,7 +90,9 @@ Loading the browser extension and connecting Gmail stay manual (steps 3 and 5 be
    Check: <http://127.0.0.1:4177/api/health> shows `{"ok":true}`. Logs: `data\server.log`.
    Remove with `-Uninstall`.
 3. **Load the extension:** open `chrome://extensions`, turn on *Developer mode*, click *Load unpacked*,
-   choose the `extension` folder, then pin *MY-Tracker* to the toolbar.
+   choose the `extension` folder, then pin *MY-Tracker* to the toolbar. Load it in the browser where you are
+   signed in to LinkedIn: it asks to read `linkedin.com` for **Collect LinkedIn jobs** (below). After updating
+   the folder, click the reload icon on its card and accept the new permission.
 4. **Connect Codex or Claude Code:** For Codex follow the project setup above. For Claude Code, open a Claude Code session in this folder. `.mcp.json` registers
    `my-tracker`; approve it when asked. To have it in every folder instead (needs the `claude` CLI):
    ```powershell
@@ -110,6 +112,11 @@ Loading the browser extension and connecting Gmail stay manual (steps 3 and 5 be
 - **On a job page:** click the MY-Tracker icon → check the fields → choose *Applied already* or
   *Apply later* → **Save**. If the server is off, the job waits in the extension (a number on the icon)
   and is sent automatically later.
+- **Collect LinkedIn jobs:** click the MY-Tracker icon → **Collect LinkedIn jobs**. The extension reads
+  LinkedIn's job search for your target countries and job titles in a background tab, at a person's pace (it
+  waits 5–10 seconds between pages), opens the promising jobs within your Settings limits, and stores them. No
+  AI runs while it browses. It stops at once on a LinkedIn security check and leaves the tab open for you.
+  Then ask Claude or Codex to search your jobs: LinkedIn's part only judges what was collected.
 - **Tailor a CV first:** save with *Apply later*, then ask Claude
   *"Tailor my CV for the Acme job"*. It gives you a PDF in `cvs/` (asking again makes a new version; the
   old ones stay). Apply with it, then save the page
