@@ -3,16 +3,15 @@ import { z } from 'zod';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { type AppDeps, CV_PDF_NAME, setupStatus } from './http.ts';
-import { DECISIONS, type Job, type PostedWithin } from './jobs.ts';
+import { DECISIONS, type Job } from './jobs.ts';
 import { matchJobsForEmail } from './match.ts';
 import { CV_PDF_MAX, saveTailoredCv, storeBaseCvPdf } from './cv.ts';
 import { STATUSES } from './status.ts';
 import { COUNTRIES } from './countries.ts';
 import { SITES, siteCovers } from './sites.ts';
+import { POSTED_WITHIN_PARAM } from './linkedin.ts';
 import { querySchema, readJobspyCandidate, REF, saveJobspyCandidate, searchJobspy } from './jobspy.ts';
 
-/** LinkedIn's f_TPR value for each "posted within" choice. */
-const POSTED_WITHIN_PARAM: Record<PostedWithin, string> = { day: 'r86400', week: 'r604800', month: 'r2592000' };
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
 

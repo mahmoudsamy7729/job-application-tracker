@@ -33,6 +33,32 @@ CREATE TABLE IF NOT EXISTS settings (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS linkedin_runs (
+  id          TEXT PRIMARY KEY,
+  started_at  TEXT NOT NULL,
+  finished_at TEXT,
+  state       TEXT NOT NULL,
+  stopped     TEXT,
+  opened      TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE IF NOT EXISTS linkedin_candidates (
+  id           TEXT PRIMARY KEY,
+  run_id       TEXT NOT NULL,
+  country      TEXT NOT NULL,
+  keyword      TEXT NOT NULL,
+  title        TEXT NOT NULL,
+  company      TEXT NOT NULL,
+  location     TEXT NOT NULL DEFAULT '',
+  posted       TEXT NOT NULL DEFAULT '',
+  notes        TEXT NOT NULL DEFAULT '',
+  header       TEXT NOT NULL DEFAULT '[]',
+  description  TEXT NOT NULL DEFAULT '',
+  signals      TEXT NOT NULL DEFAULT '',
+  skip         TEXT NOT NULL DEFAULT '',
+  state        TEXT NOT NULL DEFAULT 'new',
+  collected_at TEXT NOT NULL,
+  opened_at    TEXT
+);
 `;
 
 export function openDb(path: string): DatabaseSync {
