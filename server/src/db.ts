@@ -39,7 +39,8 @@ CREATE TABLE IF NOT EXISTS linkedin_runs (
   finished_at TEXT,
   state       TEXT NOT NULL,
   stopped     TEXT,
-  opened      TEXT NOT NULL DEFAULT '{}'
+  opened      TEXT NOT NULL DEFAULT '{}',
+  countries   INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS linkedin_candidates (
   id           TEXT PRIMARY KEY,
@@ -69,5 +70,8 @@ export function openDb(path: string): DatabaseSync {
   // Databases made before ratings existed lack the column.
   const cols = db.prepare('PRAGMA table_info(jobs)').all() as { name: string }[];
   if (!cols.some((c) => c.name === 'rating')) db.exec('ALTER TABLE jobs ADD COLUMN rating TEXT');
+  // Collection runs made before countries shared openPerRun lack the count.
+  const runCols = db.prepare('PRAGMA table_info(linkedin_runs)').all() as { name: string }[];
+  if (!runCols.some((c) => c.name === 'countries')) db.exec('ALTER TABLE linkedin_runs ADD COLUMN countries INTEGER NOT NULL DEFAULT 1');
   return db;
 }

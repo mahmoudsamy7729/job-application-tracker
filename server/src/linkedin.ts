@@ -25,6 +25,8 @@ const AGGREGATORS = ['jobgether'];
 const ABOVE_8 = /\b(staff|principal|director|head|vp|vice president)\b/i;
 const ABOVE_5 = /\blead\b/i;
 const KEEP_DAYS = 14;
+/** Skip reasons that belong to one search, not to the job: such a card is judged again under the next title or run. */
+const RETRY = new Set(['off-title', 'budget']);
 export const viewUrl = (id: string) => `https://www.linkedin.com/jobs/view/${id}/`;
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -56,7 +58,7 @@ type CandidateRow = {
   id: string; run_id: string; country: string; keyword: string; title: string; company: string; location: string; posted: string;
   notes: string; header: string; description: string; signals: string; skip: string; state: string; collected_at: string; opened_at: string | null;
 };
-type RunRow = { id: string; started_at: string; finished_at: string | null; state: string; stopped: string | null; opened: string };
+type RunRow = { id: string; started_at: string; finished_at: string | null; state: string; stopped: string | null; opened: string; countries: number };
 
 export function createLinkedinStore(db: DatabaseSync, repo: JobsRepo, clock: () => Date = () => new Date()) {
   const now = () => clock().toISOString();
@@ -88,7 +90,7 @@ export function createLinkedinStore(db: DatabaseSync, repo: JobsRepo, clock: () 
       db.prepare('DELETE FROM linkedin_candidates WHERE collected_at < ?').run(cutoff);
       db.prepare('DELETE FROM linkedin_runs WHERE started_at < ?').run(cutoff);
       const runId = randomUUID();
-      db.prepare("INSERT INTO linkedin_runs (id, started_at, state) VALUES (?, ?, 'running')").run(runId, now());
+      db.prepare("INSERT INTO linkedin_runs (id, started_at, state, countries) VALUES (?, ?, 'running', ?)").run(runId, now(), countries.length);
       const limits = repo.getSearchLimits();
       const searches = countries.flatMap((code) => {
         const c = COUNTRIES.find(x => x.code === code)!;
@@ -105,29 +107,45 @@ export function createLinkedinStore(db: DatabaseSync, repo: JobsRepo, clock: () 
         id: text(c?.id, 20), title: text(c?.title, 300), company: text(c?.company, 200),
         location: text(c?.location, 200), posted: text(c?.posted, 50), notes: text(c?.notes, 300),
       })).filter(c => /^\d{6,12}$/.test(c.id) && c.title && c.company);
-      const known = db.prepare('SELECT id FROM linkedin_candidates').all() as { id: string }[];
-      const seen = new Set(known.map(k => k.id));
+      const ids = cards.map(c => c.id);
+      const known = new Map((db.prepare(`SELECT * FROM linkedin_candidates WHERE id IN (${ids.map(() => '?').join(',') || "''"})`)
+        .all(...ids) as CandidateRow[]).map(r => [r.id, r]));
+      // Granted in this run but not read yet (the page was reloaded after a restart): grant again, at no extra cost.
+      const again = cards.filter(c => {
+        const r = known.get(c.id);
+        return r && r.run_id === run.id && r.skip === '' && r.description === '' && r.state === 'new'
+          && r.country === String(input.country) && r.keyword === String(input.title);
+      }).map(c => c.id);
+      // Cards skipped only for this search's title or budget are judged again; every other known card is settled.
+      const seen = new Set([...known.values()].filter(r => !RETRY.has(r.skip) || r.description !== '' || r.state !== 'new').map(r => r.id));
       const opened = JSON.parse(run.opened) as Record<string, number>;
       const limits = repo.getSearchLimits();
       const all = Object.values(opened).reduce((a, b) => a + b, 0);
-      const budget = Math.min(limits.openPerCountry - (opened[input.country] ?? 0), limits.openPerRun - all);
+      // Every country gets its share of openPerRun, so the last ones in the list aren't starved.
+      const perCountry = Math.min(limits.openPerCountry, Math.max(1, Math.floor(limits.openPerRun / Math.max(1, run.countries))));
+      const budget = Math.min(perCountry - (opened[input.country] ?? 0), limits.openPerRun - all);
       const { open, skipped } = pickToOpen(cards, {
         keyword: String(input.title ?? ''), yearsExperience: repo.getProfile().yearsExperience, isTracked: tracked(), seen, budget,
       });
-      const insert = db.prepare(`INSERT OR IGNORE INTO linkedin_candidates
+      const insert = db.prepare(`INSERT INTO linkedin_candidates
         (id, run_id, country, keyword, title, company, location, posted, notes, skip, collected_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+      const update = db.prepare('UPDATE linkedin_candidates SET run_id = ?, country = ?, keyword = ?, skip = ?, collected_at = ? WHERE id = ?');
       let stored = 0;
+      const done = new Set<string>(); // the same card twice on one page
       for (const c of cards) {
-        if (seen.has(c.id)) continue;
-        seen.add(c.id); // the same card twice on one page
-        insert.run(c.id, run.id, String(input.country), String(input.title), c.title, c.company, c.location, c.posted, c.notes,
-          skipped[c.id] ?? '', now());
-        stored++;
+        if (seen.has(c.id) || done.has(c.id)) continue;
+        done.add(c.id);
+        const skip = skipped[c.id] ?? '';
+        if (known.has(c.id)) update.run(run.id, String(input.country), String(input.title), skip, now(), c.id);
+        else {
+          insert.run(c.id, run.id, String(input.country), String(input.title), c.title, c.company, c.location, c.posted, c.notes, skip, now());
+          stored++;
+        }
       }
       opened[input.country] = (opened[input.country] ?? 0) + open.length;
       db.prepare('UPDATE linkedin_runs SET opened = ? WHERE id = ?').run(JSON.stringify(opened), run.id);
-      return { stored, open };
+      return { stored, open: [...again.filter(id => !open.includes(id)), ...open] };
     },
 
     /** Stores the job pane of a card this run granted: its header place, whole description and signals. */
@@ -161,16 +179,16 @@ export function createLinkedinStore(db: DatabaseSync, repo: JobsRepo, clock: () 
       const rows = (db.prepare(`SELECT c.* FROM linkedin_candidates c LEFT JOIN linkedin_runs r ON r.id = c.run_id
         WHERE c.state = 'new' AND c.description != '' ORDER BY r.started_at DESC, c.rowid`).all() as CandidateRow[])
         .filter(c => !isTracked(c))
-        .map(c => [c.id, c.title, c.company, c.location, c.posted, c.signals]);
-      const notOpened: Record<string, number> = {};
+        .map(c => [c.id, c.country, c.title, c.company, c.location, c.posted, c.signals]);
+      const notOpened: Record<string, Record<string, number>> = {};
       if (last) {
-        const skipped = db.prepare(`SELECT CASE WHEN skip = '' THEN 'unread' ELSE skip END AS reason, COUNT(*) AS n
-          FROM linkedin_candidates WHERE run_id = ? AND description = '' GROUP BY 1`).all(last.id) as { reason: string; n: number }[];
-        for (const { reason, n } of skipped) notOpened[reason] = n;
+        const skipped = db.prepare(`SELECT country, CASE WHEN skip = '' THEN 'unread' ELSE skip END AS reason, COUNT(*) AS n
+          FROM linkedin_candidates WHERE run_id = ? AND description = '' GROUP BY 1, 2`).all(last.id) as { country: string; reason: string; n: number }[];
+        for (const { country, reason, n } of skipped) (notOpened[country] ??= {})[reason] = n;
       }
       return {
         run: last ? { startedAt: last.started_at, finishedAt: last.finished_at, state: last.state, stopped: last.stopped } : null,
-        columns: ['ref', 'title', 'company', 'location', 'posted', 'signals'] as const,
+        columns: ['ref', 'country', 'title', 'company', 'location', 'posted', 'signals'] as const,
         rows,
         notOpened,
       };

@@ -15,9 +15,9 @@ with all its tool calls at once**, so this takes about five turns.
      extension, then search again.` and stop here (as an agent, put it in `stopped`).
    - `run.state` is `stopped`: go on with what was collected, and put `run.stopped` first in your result.
    - `run.state` is `running`: the extension is still collecting; go on with what is there and say so.
-   - Use only rows whose country the request keeps: a row's place names the country; when the request names
-     countries for this run, skip rows from others.
-3. **Shortlist from `rows`** (ref, title, company, location, posted, signals) with the Shortlist rules in
+   - Use only rows whose `country` (a code) the run keeps: when the request names countries for this run, skip
+     rows from others.
+3. **Shortlist from `rows`** (ref, country, title, company, location, posted, signals) with the Shortlist rules in
    SKILL.md, and by `signals` where they settle it:
    - `no-visa "<phrase>"` in a country where `needsVisa` is true;
    - a language in `signals` (not marked `(plus)`) or `written in <language>` that isn't in `profile.languages`;
@@ -32,10 +32,10 @@ with all its tool calls at once**, so this takes about five turns.
    again). A save that returns `created: false` was already tracked: list it as skipped ("already tracked").
    In a preview run ("just show me"), save and dismiss nothing.
 6. **Result.** As an agent of a full run, reply with only the JSON under "Agent result" in SKILL.md
-   (`"source": "linkedin"`), with `looked` per country from the rows (`cards` = rows plus the `notOpened`
-   counts, `opened` = rows), and `notOpened` reasons summed in one `skipped` line per reason. On your own, report
+   (`"source": "linkedin"`), with `looked` per country (`cards` = that country's rows plus its `notOpened`
+   counts, `opened` = its rows), and the `notOpened` reasons in one `skipped` line per country and reason. On your own, report
    to the user as SKILL.md step 6 says.
 
-`notOpened` reasons: `level`, `aggregator`, `off-title`, `applied`, `tracked`, `seen` (already judged in an
-earlier collection) and `budget` were not opened by the extension's plain rules; `unread` were picked but not
-read (a collection that stopped early).
+`notOpened` is per country code, for the last collection: `level`, `aggregator`, `off-title`, `applied`,
+`tracked` and `budget` were not opened by the extension's plain rules; `unread` were picked but not read (a
+collection that stopped early). Jobs judged in an earlier collection aren't counted again.

@@ -88,8 +88,9 @@ test('openPerCountry and openPerRun bound the grants across calls', () => {
   const { runId } = store.startRun();
   const ids = (from: number, n: number) => Array.from({ length: n }, (_, i) => card(String(1_000_000 + from + i)));
   assert.equal(store.storeCards({ runId, country: 'DE', title: 'AI Engineer', cards: ids(100, 2) }).open.length, 2);
-  assert.equal(store.storeCards({ runId, country: 'DE', title: 'ML Engineer', cards: ids(200, 5) }).open.length, 1);
-  assert.equal(store.storeCards({ runId, country: 'NL', title: 'AI Engineer', cards: ids(300, 5) }).open.length, 1);
+  // Two countries share openPerRun 4: each may open min(openPerCountry 3, 4 / 2) = 2.
+  assert.equal(store.storeCards({ runId, country: 'DE', title: 'ML Engineer', cards: ids(200, 5) }).open.length, 0);
+  assert.equal(store.storeCards({ runId, country: 'NL', title: 'AI Engineer', cards: ids(300, 5) }).open.length, 2);
   assert.equal(store.storeCards({ runId, country: 'NL', title: 'ML Engineer', cards: ids(400, 5) }).open.length, 0);
 });
 
@@ -138,7 +139,7 @@ function collected() {
 
 test('list is empty before any run', () => {
   const { store } = setup();
-  assert.deepEqual(store.list(), { run: null, columns: ['ref', 'title', 'company', 'location', 'posted', 'signals'], rows: [], notOpened: {} });
+  assert.deepEqual(store.list(), { run: null, columns: ['ref', 'country', 'title', 'company', 'location', 'posted', 'signals'], rows: [], notOpened: {} });
 });
 
 test('list shows opened candidates only, with the last run', () => {
@@ -146,8 +147,7 @@ test('list shows opened candidates only, with the last run', () => {
   const r = store.list();
   assert.equal(r.run?.state, 'running');
   assert.equal(r.run?.startedAt, '2026-12-18T10:00:00.000Z');
-  assert.deepEqual(r.rows, [['7000001', 'AI Engineer', 'Acme7000001', 'Berlin, Germany', '1 day ago', '']]);
-  assert.deepEqual(r.notOpened, { 'off-title': 1, unread: 1 });
+  assert.deepEqual(r.rows.map(row => row[0]), ['7000001']);
 });
 
 test('list leaves out jobs saved meanwhile', () => {
@@ -181,4 +181,53 @@ test('read trims and full shows everything', () => {
   assert.equal(full.description.length, 'Python agents. '.length + 7000);
   assert.equal(full.cut, undefined);
   assert.throws(() => store.read('7999999'), NotFoundError);
+});
+
+test('a card off-title under one title is opened under the title it matches', () => {
+  const { repo, store } = setup();
+  repo.setProfile({ titles: ['ML Engineer', 'Data Scientist'] }, 'user');
+  const { runId } = store.startRun();
+  const ds = card('9100001', 'Data Scientist');
+  assert.deepEqual(store.storeCards({ runId, country: 'DE', title: 'ML Engineer', cards: [ds] }).open, []);
+  assert.deepEqual(store.storeCards({ runId, country: 'DE', title: 'Data Scientist', cards: [ds] }).open, ['9100001']);
+  store.storeDetails({ runId, id: '9100001', header: [], description: 'Models.' });
+  assert.equal(store.list().rows.length, 1);
+});
+
+test('a card skipped for budget is opened by a later run', () => {
+  const { repo, store } = setup();
+  repo.setSearchLimits({ openPerCountry: 1 });
+  const first = store.startRun();
+  assert.deepEqual(store.storeCards({ runId: first.runId, country: 'DE', title: 'AI Engineer', cards: [card('9200001'), card('9200002')] }).open, ['9200001']);
+  const second = store.startRun();
+  assert.deepEqual(store.storeCards({ runId: second.runId, country: 'DE', title: 'AI Engineer', cards: [card('9200001'), card('9200002')] }).open, ['9200002']);
+});
+
+test('countries share openPerRun, so the last country still gets jobs', () => {
+  const { repo, store } = setup();
+  repo.setTargetCountries(['DE', 'NL', 'GB', 'IE', 'SE']);
+  repo.setSiteCountriesOff({});
+  repo.setProfile({ titles: ['AI Engineer'] }, 'user');
+  const { runId } = store.startRun();
+  const opened = ['DE', 'NL', 'GB', 'IE', 'SE'].map((country, n) =>
+    store.storeCards({ runId, country, title: 'AI Engineer', cards: Array.from({ length: 25 }, (_, i) => card(String(9_300_000 + n * 100 + i))) }).open.length);
+  assert.deepEqual(opened, [16, 16, 16, 16, 16]);
+});
+
+test('a reloaded page gets its unread grants back without spending more', () => {
+  const { repo, store } = setup();
+  repo.setSearchLimits({ openPerCountry: 2 });
+  const { runId } = store.startRun();
+  const page = [card('9400001'), card('9400002'), card('9400003')];
+  assert.deepEqual(store.storeCards({ runId, country: 'DE', title: 'AI Engineer', cards: page }).open, ['9400001', '9400002']);
+  store.storeDetails({ runId, id: '9400001', header: [], description: 'Read.' });
+  assert.deepEqual(store.storeCards({ runId, country: 'DE', title: 'AI Engineer', cards: page }).open, ['9400002']);
+});
+
+test('list rows carry the country, and notOpened is per country', () => {
+  const { store } = collected();
+  const r = store.list();
+  assert.deepEqual(r.columns, ['ref', 'country', 'title', 'company', 'location', 'posted', 'signals']);
+  assert.deepEqual(r.rows[0], ['7000001', 'DE', 'AI Engineer', 'Acme7000001', 'Berlin, Germany', '1 day ago', '']);
+  assert.deepEqual(r.notOpened, { DE: { 'off-title': 1, unread: 1 } });
 });
