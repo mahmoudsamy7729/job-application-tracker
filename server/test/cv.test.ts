@@ -42,6 +42,66 @@ test('renderCvHtml drops raw html from markdown', () => {
   assert.doesNotMatch(html, /<script|onerror|<img/i);
 });
 
+test('renderCvHtml uses the CV layout: Calibri, centred header', () => {
+  const html = renderCvHtml('# Me');
+  assert.match(html, /font-family: Carlito, Calibri/);
+  assert.match(html, /header \{[^}]*text-align: center/);
+});
+
+test('renderCvHtml puts everything before the first section in a centred header, one line each', () => {
+  const html = renderCvHtml('# Name\n**Backend Engineer**\n\nCairo | me@example.com\nlinkedin.com/in/me | github.com/me\n\n## Summary\nHello');
+  const header = /<header>([\s\S]*?)<\/header>/.exec(html)?.[1] ?? '';
+  assert.match(header, /<h1>Name<\/h1>/);
+  assert.match(header, /<strong>Backend Engineer<\/strong>/);
+  assert.match(header, /Cairo \| <a href="mailto:me@example.com">me@example.com<\/a><br>/);
+  assert.match(header, /<a href="https:\/\/linkedin.com\/in\/me">linkedin.com\/in\/me<\/a> \| <a href="https:\/\/github.com\/me">github.com\/me<\/a>/);
+  assert.doesNotMatch(header, /Summary/);
+});
+
+test('renderCvHtml shows a job title with its dates on the right and the place in italics', () => {
+  const html = renderCvHtml('## Experience\n\n### Dev – Acme\n*02/2026 – Present* · Remote, China | acme.com\n- Built X');
+  assert.match(html, /<div class="row"><span class="what">Dev – Acme<\/span><span class="when">02\/2026 – Present<\/span><\/div>/);
+  assert.match(html, /<p class="sub">Remote, China \| acme.com<\/p>/);
+  assert.match(html, /<li>Built X<\/li>/);
+});
+
+test('renderCvHtml shows a job with dates and no place', () => {
+  const html = renderCvHtml('## Experience\n\n### Dev – Celia\n*02/2024 – 03/2025*\n- Built Y');
+  assert.match(html, /<span class="when">02\/2024 – 03\/2025<\/span>/);
+  assert.doesNotMatch(html, /class="sub"/);
+});
+
+test('renderCvHtml keeps a title link in normal weight and links it', () => {
+  const html = renderCvHtml('## Projects\n\n### RAG Platform | github.com/me/rag\n- Built Z');
+  assert.match(html, /<span class="what">RAG Platform<span class="plain"> \| <a href="https:\/\/github.com\/me\/rag">github.com\/me\/rag<\/a><\/span><\/span>/);
+  assert.doesNotMatch(html, /class="when"/);
+});
+
+test('renderCvHtml lays out a degree like a job: dates right, school in italics', () => {
+  const html = renderCvHtml('## Education\n**B.Sc. CS** — *2019 – 2023*\nHelwan University | GPA: 3.3/4\nGraduation Project: ERP');
+  assert.match(html, /<span class="what">B.Sc. CS<\/span><span class="when">2019 – 2023<\/span>/);
+  assert.match(html, /<p class="sub">Helwan University \| GPA: 3.3\/4<\/p>/);
+  assert.match(html, /<p>Graduation Project: ERP<\/p>/);
+});
+
+test('renderCvHtml shows skill lines without bullets', () => {
+  const html = renderCvHtml('## Skills\n- **Languages:** Python, SQL\n- **Backend:** FastAPI');
+  assert.match(html, /<div class="skills"><p><strong>Languages:<\/strong> Python, SQL<\/p><p><strong>Backend:<\/strong> FastAPI<\/p><\/div>/);
+  assert.doesNotMatch(html, /<li>/);
+});
+
+test('renderCvHtml shows a list of dated items with the dates on the right', () => {
+  const html = renderCvHtml('## Certifications\n- AWS Cloud Practitioner – Amazon — 07/2026\n- Agentic AI Course – Udemy — In Progress');
+  assert.match(html, /<div class="dated"><div class="row"><span class="what">AWS Cloud Practitioner – Amazon<\/span><span class="when">07\/2026<\/span><\/div>/);
+  assert.match(html, /<span class="what">Agentic AI Course – Udemy<\/span><span class="when">In Progress<\/span>/);
+  assert.doesNotMatch(html, /<li>/);
+});
+
+test('renderCvHtml leaves a bare domain without a path unlinked', () => {
+  const html = renderCvHtml('## About\nWorked at lvxlaw.com, see github.com/me.');
+  assert.match(html, /at lvxlaw.com, see <a href="https:\/\/github.com\/me">github.com\/me<\/a>\./);
+});
+
 test('saveTailoredCv writes md + pdf and logs event', { skip: edgeMissing && 'Microsoft Edge not found' }, async () => {
   const dir = join(mkdtempSync(join(tmpdir(), 'my cvs ')), 'سيرة');
   const repo = createJobsRepo(openDb(':memory:'));
