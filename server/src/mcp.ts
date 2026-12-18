@@ -215,7 +215,7 @@ export function createMcpServer({ repo, cvDir, dataDir }: AppDeps): McpServer {
 
   // ---------- First-run setup (the /setup skill) ----------
 
-  const status = () => ({ ...setupStatus({ repo, cvDir, dataDir }), countries: searchSettings().countries });
+  const status = () => ({ ...setupStatus({ repo, dataDir }), countries: searchSettings().countries });
 
   server.registerTool('get_setup_status', {
     description: 'Where first-run setup stands: whether the CV PDF and its text exist, the profile, the target countries (with '
