@@ -16,7 +16,7 @@ export type RunPlan = {
   searches: { country: string; name: string; geoId: number; title: string }[];
 };
 export type PickContext = {
-  keyword: string; yearsExperience: number | null; isTracked: (c: LinkedinCard) => boolean; seen: Set<string>; budget: number;
+  keyword: string; yearsExperience: number | null; isTracked: (c: LinkedinCard) => boolean; seen: Set<string>; requested: Set<string>; budget: number;
 };
 export type SkipReason = 'tracked' | 'seen' | 'applied' | 'level' | 'aggregator' | 'off-title' | 'budget';
 
@@ -25,38 +25,49 @@ const AGGREGATORS = ['jobgether'];
 const ABOVE_8 = /\b(staff|principal|director|head|vp|vice president)\b/i;
 const ABOVE_5 = /\blead\b/i;
 const KEEP_DAYS = 14;
+/** At most this many unopened cards per country go to the assistant. */
+const UNOPENED_PER_COUNTRY = 40;
 /** Skip reasons that belong to one search, not to the job: such a card is judged again under the next title or run. */
-const RETRY = new Set(['off-title', 'budget']);
+const RETRY = new Set(['off-title', 'budget', 'level']);
 export const viewUrl = (id: string) => `https://www.linkedin.com/jobs/view/${id}/`;
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** Which cards of one results page to open, best first, within `budget`; the reason for every other card. */
+/**
+ * Which cards of one results page to open, best first, within `budget`; the reason for every other card.
+ * Cards the assistant asked for (`requested`) come first. Then the rest by how many keyword words their title has;
+ * a title above the user's level comes after all others (a senior role can still fit), and one sharing no keyword
+ * word isn't opened unless requested. Tracked, applied and already judged cards are never opened.
+ */
 export function pickToOpen(cards: LinkedinCard[], ctx: PickContext) {
   const skipped: Record<string, SkipReason> = {};
   const words = ctx.keyword.toLowerCase().split(/\s+/).filter(Boolean);
   const score = (title: string) => words.filter(w => new RegExp(String.raw`\b${escape(w)}\b`, 'i').test(title)).length;
   const years = ctx.yearsExperience;
-  const kept: { id: string; score: number }[] = [];
+  const senior = (title: string) => years !== null && ((years < 8 && ABOVE_8.test(title)) || (years < 5 && ABOVE_5.test(title)));
+  const kept: { id: string; rank: number; senior: boolean }[] = [];
   for (const c of cards) {
+    const asked = ctx.requested.has(c.id);
     const reason: SkipReason | null = ctx.seen.has(c.id) ? 'seen'
       : ctx.isTracked(c) ? 'tracked'
       : /\bapplied\b/i.test(c.notes) ? 'applied'
-      : years !== null && ((years < 8 && ABOVE_8.test(c.title)) || (years < 5 && ABOVE_5.test(c.title))) ? 'level'
+      : asked ? null
       : AGGREGATORS.includes(c.company.trim().toLowerCase()) ? 'aggregator'
       : score(c.title) === 0 ? 'off-title'
       : null;
     if (reason) skipped[c.id] = reason;
-    else kept.push({ id: c.id, score: score(c.title) });
+    else if (asked) kept.push({ id: c.id, rank: 1000, senior: false });
+    else kept.push({ id: c.id, rank: senior(c.title) ? score(c.title) - 100 : score(c.title), senior: senior(c.title) });
   }
-  kept.sort((a, b) => b.score - a.score);
+  kept.sort((a, b) => b.rank - a.rank);
   const open = kept.slice(0, Math.max(0, ctx.budget)).map(k => k.id);
-  for (const k of kept.slice(open.length)) skipped[k.id] = 'budget';
+  for (const k of kept.slice(open.length)) skipped[k.id] = k.senior ? 'level' : 'budget';
   return { open, skipped };
 }
 
 type CandidateRow = {
   id: string; run_id: string; country: string; keyword: string; title: string; company: string; location: string; posted: string;
   notes: string; header: string; description: string; signals: string; skip: string; state: string; collected_at: string; opened_at: string | null;
+  requested: number;
 };
 type RunRow = { id: string; started_at: string; finished_at: string | null; state: string; stopped: string | null; opened: string; countries: number };
 
@@ -116,8 +127,13 @@ export function createLinkedinStore(db: DatabaseSync, repo: JobsRepo, clock: () 
         return r && r.run_id === run.id && r.skip === '' && r.description === '' && r.state === 'new'
           && r.country === String(input.country) && r.keyword === String(input.title);
       }).map(c => c.id);
-      // Cards skipped only for this search's title or budget are judged again; every other known card is settled.
-      const seen = new Set([...known.values()].filter(r => !RETRY.has(r.skip) || r.description !== '' || r.state !== 'new').map(r => r.id));
+      // Judged, opened, tracked, applied and aggregator cards are settled, and so is a card this run already picked
+      // under another search. Cards left for this search's title, budget or level, and cards an earlier run picked
+      // but never read, are judged again.
+      const settled = (r: CandidateRow) => r.description !== '' || r.state !== 'new'
+        || (r.skip === '' ? r.run_id === run.id : !RETRY.has(r.skip));
+      const seen = new Set([...known.values()].filter(settled).map(r => r.id));
+      const requested = new Set([...known.values()].filter(r => r.requested === 1).map(r => r.id));
       const opened = JSON.parse(run.opened) as Record<string, number>;
       const limits = repo.getSearchLimits();
       const all = Object.values(opened).reduce((a, b) => a + b, 0);
@@ -125,7 +141,7 @@ export function createLinkedinStore(db: DatabaseSync, repo: JobsRepo, clock: () 
       const perCountry = Math.min(limits.openPerCountry, Math.max(1, Math.floor(limits.openPerRun / Math.max(1, run.countries))));
       const budget = Math.min(perCountry - (opened[input.country] ?? 0), limits.openPerRun - all);
       const { open, skipped } = pickToOpen(cards, {
-        keyword: String(input.title ?? ''), yearsExperience: repo.getProfile().yearsExperience, isTracked: tracked(), seen, budget,
+        keyword: String(input.title ?? ''), yearsExperience: repo.getProfile().yearsExperience, isTracked: tracked(), seen, requested, budget,
       });
       const insert = db.prepare(`INSERT INTO linkedin_candidates
         (id, run_id, country, keyword, title, company, location, posted, notes, skip, collected_at)
@@ -159,7 +175,7 @@ export function createLinkedinStore(db: DatabaseSync, repo: JobsRepo, clock: () 
       const header = Array.isArray(input.header) ? input.header.filter((l): l is string => typeof l === 'string').slice(0, 10) : [];
       const place = header[0]?.split('·')[0]?.trim() || row.location;
       const found = signals(description);
-      db.prepare('UPDATE linkedin_candidates SET header = ?, description = ?, signals = ?, location = ?, opened_at = ? WHERE id = ?')
+      db.prepare('UPDATE linkedin_candidates SET header = ?, description = ?, signals = ?, location = ?, opened_at = ?, requested = 0 WHERE id = ?')
         .run(JSON.stringify(header), description, found, place, now(), row.id);
       return { signals: found };
     },
@@ -186,12 +202,37 @@ export function createLinkedinStore(db: DatabaseSync, repo: JobsRepo, clock: () 
           FROM linkedin_candidates WHERE run_id = ? AND description = '' GROUP BY 1, 2`).all(last.id) as { country: string; reason: string; n: number }[];
         for (const { country, reason, n } of skipped) (notOpened[country] ??= {})[reason] = n;
       }
+      // Per country, the newest cards not opened for a reason that may not hold (title, budget, level, never read),
+      // for the assistant to request; cards already requested are only counted.
+      const unopened: Record<string, { columns: readonly string[]; rows: string[][] }> = {};
+      const requested: Record<string, number> = {};
+      const waiting = (db.prepare(`SELECT * FROM linkedin_candidates WHERE state = 'new' AND description = ''
+        AND skip IN ('', 'off-title', 'budget', 'level') ORDER BY collected_at DESC, rowid`).all() as CandidateRow[])
+        .filter(c => !isTracked(c));
+      for (const c of waiting) {
+        if (c.requested) {
+          requested[c.country] = (requested[c.country] ?? 0) + 1;
+          continue;
+        }
+        const box = unopened[c.country] ??= { columns: ['ref', 'title', 'company', 'location', 'why'] as const, rows: [] };
+        if (box.rows.length < UNOPENED_PER_COUNTRY) box.rows.push([c.id, c.title, c.company, c.location, c.skip || 'unread']);
+      }
       return {
         run: last ? { startedAt: last.started_at, finishedAt: last.finished_at, state: last.state, stopped: last.stopped } : null,
         columns: ['ref', 'country', 'title', 'company', 'location', 'posted', 'signals'] as const,
         rows,
         notOpened,
+        unopened,
+        requested,
       };
+    },
+
+    /** Asks the next collection to open these unopened candidates first (each within its country's share). */
+    request(refs: string[]) {
+      const update = db.prepare("UPDATE linkedin_candidates SET requested = 1 WHERE id = ? AND state = 'new' AND description = ''");
+      let requested = 0;
+      for (const ref of refs) requested += Number(update.run(String(ref)).changes);
+      return { requested };
     },
 
     /** An opened candidate to judge: its text trimmed for reading (`full` keeps every line). */

@@ -33,3 +33,6 @@ approval_mode = "approve"
 
 [mcp_servers.my-tracker.tools.dismiss_linkedin_candidates]
 approval_mode = "approve"
+
+[mcp_servers.my-tracker.tools.request_linkedin_candidates]
+approval_mode = "approve"
