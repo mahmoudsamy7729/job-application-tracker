@@ -133,6 +133,26 @@ test('storeDetails needs a granted id, saves the description with signals and th
   assert.throws(() => store.storeDetails({ ...details, id: '5000001', description: '  ' }), ValidationError);
 });
 
+test('storeDetails finds the place line wherever the header puts it, else keeps the card location', () => {
+  const { db, store } = setup();
+  const { runId } = store.startRun();
+  store.storeCards({ runId, country: 'AE', title: 'AI Engineer', cards: [card('5100001'), card('5100002'), card('5100003')] });
+  const place = (id: string) => (db.prepare('SELECT location FROM linkedin_candidates WHERE id = ?').get(id) as { location: string }).location;
+  // As LinkedIn's pane reads now: company, title, then "place · when · applicants".
+  store.storeDetails({ runId, id: '5100001', description: 'Agents.', header: [
+    'TP', 'Machine Learning Engineer', 'Qesm El Maadi, Cairo, Egypt · 2 hours ago · 91 applicants',
+    'Promoted by hirer · No response insights available yet', 'Hybrid'] });
+  assert.equal(place('5100001'), 'Qesm El Maadi, Cairo, Egypt');
+  // Title, "Company • place", company, title, then the place line.
+  store.storeDetails({ runId, id: '5100002', description: 'Agents.', header: [
+    'Forward Deployed Engineer', 'Edrak • Dubai, United Arab Emirates (Remote)', 'Edrak', 'Forward Deployed Engineer',
+    'Dubai, United Arab Emirates · 13 hours ago · Over 100 applicants'] });
+  assert.equal(place('5100002'), 'Dubai, United Arab Emirates');
+  const before = place('5100003');
+  store.storeDetails({ runId, id: '5100003', description: 'Agents.', header: ['Acme', 'AI Engineer', 'Promoted by hirer · Actively reviewing'] });
+  assert.equal(place('5100003'), before);
+});
+
 test('finishRun records stopped and startRun prunes candidates older than 14 days', () => {
   const { db, store, now } = setup();
   const first = store.startRun();
