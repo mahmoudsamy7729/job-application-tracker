@@ -173,7 +173,9 @@ export function createLinkedinStore(db: DatabaseSync, repo: JobsRepo, clock: () 
       const description = typeof input.description === 'string' ? input.description.trim() : '';
       if (!description) throw new ValidationError('description is empty');
       const header = Array.isArray(input.header) ? input.header.filter((l): l is string => typeof l === 'string').slice(0, 10) : [];
-      const place = header[0]?.split('·')[0]?.trim() || row.location;
+      // The pane's "<place> · <n> days ago · <applicants>" line; its position in the header varies.
+      const placeLine = header.find(l => /·\s*(Reposted\s+)?\d+\s+\w+\s+ago\b/i.test(l));
+      const place = placeLine?.split('·')[0]?.trim() || row.location;
       const found = signals(description);
       db.prepare('UPDATE linkedin_candidates SET header = ?, description = ?, signals = ?, location = ?, opened_at = ?, requested = 0 WHERE id = ?')
         .run(JSON.stringify(header), description, found, place, now(), row.id);
