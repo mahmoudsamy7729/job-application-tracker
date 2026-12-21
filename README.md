@@ -159,3 +159,12 @@ You can check and fix that text under **Settings → Your CV**.
 cd server; npm test; npm run typecheck
 cd extension; npm test
 ```
+
+## License
+
+MY-Tracker is released under the [MIT License](LICENSE): you may use, copy, modify, merge, publish, distribute,
+sublicense and sell it, as long as the copyright notice and the license text stay with every copy. It comes with no
+warranty.
+
+The country flags in `server/public/flags/` are third-party work under their own MIT license
+([server/public/flags/LICENSE](server/public/flags/LICENSE)).
