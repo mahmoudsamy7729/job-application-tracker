@@ -25,7 +25,7 @@ Local storage (the connected assistant may process content remotely): `data/trac
 
 ## Codex on Windows
 
-Already running the tracker? Open this repository as a trusted project in Codex and start a new chat here. The project config registers the local HTTP MCP server and Codex discovers five skills. No Claude installation or global MCP change is needed. Existing jobs and CVs stay in the same tracker.
+Already running the tracker? Open this repository as a trusted project in Codex and start a new chat here. The project config registers the local HTTP MCP server and Codex discovers six skills. No Claude installation or global MCP change is needed. Existing jobs and CVs stay in the same tracker.
 
 For a new local checkout use Node 24+ and run the following in PowerShell from the repo root. Keep the server running.
 
@@ -43,6 +43,7 @@ To start at login instead, after installing dependencies run `powershell -Execut
 | `$job-search @Chrome Use parallel agents to find frontend jobs in Germany this week` | Search selected sources in separate tabs where supported. Save matching jobs only. |
 | `$rate-jobs` | Score saved jobs against the same rubric as Claude. |
 | `$interview-prep Prepare me for the Northline interview` | Write a prep file: likely questions, true answers from your CV, questions to ask. |
+| `$follow-ups` | List applications that need an email now and draft them. Nothing is sent. |
 | `$tracker-jobs Tailor my CV for the Northline job` | Create a separate PDF version for a tracked role. |
 | `$tracker-jobs Review Gmail replies from this week and suggest updates` | Use Gmail connected to Codex. Ask explicitly to apply the changes. |
 
@@ -153,6 +154,11 @@ Loading the browser extension and connecting Gmail stay manual (steps 3 and 5 be
   questions per interview stage, questions on your CV's claims and gaps with true STAR answers from that CV, questions
   to ask them, and a 60-second intro. It adds a short note on the job and never changes its status. `prep/` is
   git-ignored.
+- **Follow up:** say *"who should I follow up with?"* or run `/follow-ups`. Claude lists applications quiet for 10+
+  days, ghosted ones that had one follow-up, interviews that need a thank-you, and company emails waiting on your
+  reply; finds a real person's address (Gmail thread, posting or notes, never guessed) and drafts short emails.
+  It creates Gmail drafts only after you say yes and never sends. Tell it *"sent the Acme follow-up"* and it notes
+  it on the job.
 - **Ask Claude where you stand:** *"Which jobs are in interview?"*, *"Which applications ghosted me?"*
   (no news for 21+ days).
 
