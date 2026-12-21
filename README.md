@@ -25,7 +25,7 @@ Local storage (the connected assistant may process content remotely): `data/trac
 
 ## Codex on Windows
 
-Already running the tracker? Open this repository as a trusted project in Codex and start a new chat here. The project config registers the local HTTP MCP server and Codex discovers four skills. No Claude installation or global MCP change is needed. Existing jobs and CVs stay in the same tracker.
+Already running the tracker? Open this repository as a trusted project in Codex and start a new chat here. The project config registers the local HTTP MCP server and Codex discovers five skills. No Claude installation or global MCP change is needed. Existing jobs and CVs stay in the same tracker.
 
 For a new local checkout use Node 24+ and run the following in PowerShell from the repo root. Keep the server running.
 
@@ -42,6 +42,7 @@ To start at login instead, after installing dependencies run `powershell -Execut
 | `$tracker-setup` | Check existing setup, import your chosen CV and set countries and visa preferences. |
 | `$job-search @Chrome Use parallel agents to find frontend jobs in Germany this week` | Search selected sources in separate tabs where supported. Save matching jobs only. |
 | `$rate-jobs` | Score saved jobs against the same rubric as Claude. |
+| `$interview-prep Prepare me for the Northline interview` | Write a prep file: likely questions, true answers from your CV, questions to ask. |
 | `$tracker-jobs Tailor my CV for the Northline job` | Create a separate PDF version for a tracked role. |
 | `$tracker-jobs Review Gmail replies from this week and suggest updates` | Use Gmail connected to Codex. Ask explicitly to apply the changes. |
 
@@ -147,6 +148,11 @@ Loading the browser extension and connecting Gmail stay manual (steps 3 and 5 be
   The score shows in the job list (sort by *Best match*) and the details on each job's page. Ask about one job with
   *"should I apply to the Acme job?"*. It never changes a job's status; the rubric is plain text in
   `.claude/skills/rate-jobs/SKILL.md`.
+- **Prepare for an interview:** say *"prepare me for the Acme interview"* or run `/interview-prep`. Claude reads the
+  posting, the CV you sent and the job's rating and history, and writes `prep/<id>-<company>-...md`: likely
+  questions per interview stage, questions on your CV's claims and gaps with true STAR answers from that CV, questions
+  to ask them, and a 60-second intro. It adds a short note on the job and never changes its status. `prep/` is
+  git-ignored.
 - **Ask Claude where you stand:** *"Which jobs are in interview?"*, *"Which applications ghosted me?"*
   (no news for 21+ days).
 
