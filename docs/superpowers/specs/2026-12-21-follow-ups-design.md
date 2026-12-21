@@ -52,7 +52,8 @@ Two follow-ups sent and still nothing → not due; mention it once ("consider ma
 
 **Who to write to**, first match wins: the human sender of a Gmail thread about the job (not `no-reply`,
 `noreply`, `notifications`, `donotreply`, `jobs-noreply`, or an ATS sender address) → an email address in the
-posting text → an address in the job's notes. None → listed under "no one to write to"; never guessed.
+posting text → a team inbox on the company's own domain from a thread (e.g. `recruitment@…`), flagged as
+possibly unmonitored → an address in the job's notes. None → listed under "no one to write to"; never guessed.
 
 **The draft:** English unless the thread or posting is in another language; subject continues the thread
 (`Re: …`) or `Following up: <title> application`; 3–5 sentences: the role and when they applied, one true line

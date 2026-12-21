@@ -50,8 +50,12 @@ First match wins; never guess an address.
    `no-reply`, `noreply`, `do-not-reply`, `donotreply`, `notifications`, `mailer`, `jobs-noreply`, and ATS
    system senders (Greenhouse, Lever, Workable, Ashby, Indeed, LinkedIn and the like) unless the message is
    clearly signed by a person and the address is theirs.
-2. An email address written in the posting (`get_job` description), e.g. "send questions to jobs@acme.com".
-3. An address in the job's notes.
+2. An email address written in the posting (`get_job` description), e.g. a recruiter's
+   `jane.doe@acme.com` or `careers@acme.com`. `list_jobs` with `search: "@"` lists the postings that have one.
+3. A **team inbox on the company's own domain** that wrote in a thread about the job (e.g.
+   `recruitment@acme.com`, `talent@acme.com`), even if that message was an automatic receipt, as long as it isn't
+   a no-reply address. Mark it "(team inbox, may be unmonitored)".
+4. An address in the job's notes.
 
 No address → the job goes under **"no one to write to"** with what you checked.
 
