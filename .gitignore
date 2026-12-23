@@ -2,5 +2,6 @@ node_modules/
 .venv-jobspy/
 data/
 cvs/
+letters/
 .superpowers/
 prep/

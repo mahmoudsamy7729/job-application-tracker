@@ -75,7 +75,7 @@ export function listTailoredCvs(cvDir: string): TailoredCv[] {
 }
 
 // Raw HTML in the markdown is dropped: the CV is text only.
-const marked = new Marked({ gfm: true, renderer: { html: () => '' } });
+export const marked = new Marked({ gfm: true, renderer: { html: () => '' } });
 
 // The layout of the user's own CV: Calibri, a centred header, ruled section titles, dates on the right.
 const STYLE = `
@@ -128,10 +128,13 @@ const TITLED = /^\*\*(.+?)\*\*\s*[—–]\s*\*(.+?)\*\s*$/; // **B.Sc. …** —
 const SKILL = /^\*\*[^*\n]+:\*\*/; // **Languages:** …
 const DATED = /^(.+)\s—\s([^—\n]{1,30})$/; // AWS Certified … — 07/2026
 
-/** Links a bare address with a path (github.com/me), not one without (lvxlaw.com), and nothing already in a tag. */
-function linkify(html: string): string {
+/**
+ * Links a bare address with a path (github.com/me), not one without (lvxlaw.com), a technology name
+ * (Next.js/TypeScript, ASP.NET/C#), or anything already in a tag.
+ */
+export function linkify(html: string): string {
   return html.split(/(<a\b[\s\S]*?<\/a>|<[^>]+>)/).map((part, i) => i % 2 ? part
-    : part.replace(/\b((?:[a-z0-9-]+\.)+[a-z]{2,}\/[^\s<|,;()]*[^\s<|,;().])/gi, '<a href="https://$1">$1</a>')).join('');
+    : part.replace(/\b(?!asp\.net\/)((?:[a-z0-9-]+\.)+(?!js\/)[a-z]{2,}\/[^\s<|,;()]*[^\s<|,;().])/gi, '<a href="https://$1">$1</a>')).join('');
 }
 
 function renderBody(markdown: string): string {
@@ -193,16 +196,20 @@ ${body}
 `;
 }
 
+/** `first`, or `-2`, `-3`… before `.md` when it or its PDF already exists, so a new version never replaces another. */
+export function freshPath(first: string): string {
+  let mdPath = first;
+  for (let n = 2; existsSync(mdPath) || existsSync(mdPath.replace(/\.md$/, '.pdf')); n++) mdPath = first.replace(/\.md$/, `-${n}.md`);
+  return mdPath;
+}
+
 export async function saveTailoredCv(
   repo: JobsRepo, cvDir: string, jobId: number, markdown: string, at: Date = new Date(),
 ): Promise<{ mdPath: string; pdfPath: string }> {
   const job = repo.get(jobId);
   if (!job) throw new NotFoundError(`job ${jobId} not found`);
   mkdirSync(cvDir, { recursive: true });
-  // Two CVs in the same second get -2, -3… so neither replaces the other.
-  const first = tailoredCvPath(cvDir, job, at);
-  let mdPath = first;
-  for (let n = 2; existsSync(mdPath) || existsSync(mdPath.replace(/\.md$/, '.pdf')); n++) mdPath = first.replace(/\.md$/, `-${n}.md`);
+  const mdPath = freshPath(tailoredCvPath(cvDir, job, at));
   const pdfPath = mdPath.replace(/\.md$/, '.pdf');
   writeFileSync(mdPath, markdown, 'utf8');
   await htmlToPdf(renderCvHtml(markdown), pdfPath);
