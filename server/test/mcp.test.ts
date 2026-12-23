@@ -20,7 +20,8 @@ async function withClient(
   const repo = createJobsRepo(db, clock);
   const dataDir = join(mkdtempSync(join(tmpdir(), 'my-tracker-data-')), 'data');
   const linkedin = createLinkedinStore(db, repo);
-  const server = createApp({ repo, cvDir: tmpdir(), dataDir, linkedin }).listen(0, '127.0.0.1');
+  const lettersDir = mkdtempSync(join(tmpdir(), 'my-tracker-letters-'));
+  const server = createApp({ repo, cvDir: tmpdir(), dataDir, lettersDir, linkedin }).listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
   const { port } = server.address() as AddressInfo;
   const client = new Client({ name: 'test', version: '1.0.0' });
@@ -46,9 +47,17 @@ test('lists the tracker tools', () => withClient(async (client) => {
     'add_note', 'find_jobs_for_email', 'finish_setup', 'get_base_cv', 'get_job', 'get_search_settings', 'get_setup_status', 'import_cv_pdf', 'list_jobs', 'save_job', 'save_rating',
     'get_jobspy_candidate', 'save_jobspy_candidate', 'search_jobspy',
     'list_linkedin_candidates', 'get_linkedin_candidate', 'save_linkedin_candidate', 'dismiss_linkedin_candidates', 'request_linkedin_candidates',
-    'save_tailored_cv', 'set_base_cv', 'set_profile', 'set_site_countries', 'set_target_countries', 'set_visa_needs', 'update_status',
+    'save_cover_letter', 'save_tailored_cv', 'set_base_cv', 'set_profile', 'set_site_countries', 'set_target_countries', 'set_visa_needs', 'update_status',
   ].sort());
   for (const t of tools) assert.ok(t.description && t.description.length > 20, `${t.name} needs a description`);
+}));
+
+test('save_cover_letter refuses a letter with a [ ] placeholder and saves nothing', () => withClient(async (client, repo) => {
+  const { job } = repo.upsert({ title: 'Engineer', company: 'Acme', url: 'https://acme.com/j/1' });
+  const res = await call(client, 'save_cover_letter', { id: job.id, markdown: 'Dear [ ],\n\nHello' });
+  assert.equal(res.isError, true);
+  assert.match(res.content[0]!.text, /placeholder/);
+  assert.equal(repo.get(job.id)!.events.length, 0);
 }));
 
 test('update_status changes status and records the event', () => withClient(async (client, repo) => {
