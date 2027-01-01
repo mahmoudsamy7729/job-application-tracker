@@ -10,6 +10,6 @@ const db = openDb(join(root, 'data', 'tracker.db'));
 const repo = createJobsRepo(db);
 const cvDir = join(root, 'cvs');
 
-createApp({ repo, cvDir, dataDir: join(root, 'data'), linkedin: createLinkedinStore(db, repo) }).listen(port, '127.0.0.1', () => {
+createApp({ repo, cvDir, dataDir: join(root, 'data'), lettersDir: join(root, 'letters'), linkedin: createLinkedinStore(db, repo) }).listen(port, '127.0.0.1', () => {
   console.log(`MY-Tracker listening on http://127.0.0.1:${port} (MCP at /mcp)`);
 });

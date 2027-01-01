@@ -16,17 +16,18 @@ const EXT = 'chrome-extension://abcdefghijklmnop';
 const job = { title: 'Backend Engineer', company: 'Acme', url: 'https://www.linkedin.com/jobs/view/123/', description: 'Go backend role' };
 
 async function withServer(
-  fn: (base: string, repo: ReturnType<typeof createJobsRepo>, cvDir: string, dataDir: string) => Promise<void>, cvPrefix = 'my-tracker-cv-',
+  fn: (base: string, repo: ReturnType<typeof createJobsRepo>, cvDir: string, dataDir: string, lettersDir: string) => Promise<void>, cvPrefix = 'my-tracker-cv-',
 ) {
   const db = openDb(':memory:');
   const repo = createJobsRepo(db);
   const cvDir = mkdtempSync(join(tmpdir(), cvPrefix));
   const dataDir = join(mkdtempSync(join(tmpdir(), 'my-tracker-data-')), 'data');
-  const server = createApp({ repo, cvDir, dataDir, linkedin: createLinkedinStore(db, repo) }).listen(0, '127.0.0.1');
+  const lettersDir = mkdtempSync(join(tmpdir(), 'my-tracker-letters-'));
+  const server = createApp({ repo, cvDir, dataDir, lettersDir, linkedin: createLinkedinStore(db, repo) }).listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
   const { port } = server.address() as AddressInfo;
   try {
-    await fn(`http://127.0.0.1:${port}`, repo, cvDir, dataDir);
+    await fn(`http://127.0.0.1:${port}`, repo, cvDir, dataDir, lettersDir);
   } finally {
     server.close();
   }
@@ -194,6 +195,52 @@ test('GET /api/cvs/:file serves a tailored CV by name and nothing else', () => w
     assert.equal(r.status, 404, bad);
     assert.match(r.headers.get('content-type') ?? '', /json/, bad);
   }
+}));
+
+test('a job lists its cover letters newest first, apart from its CVs', () => withServer(async (base, repo, cvDir, _dataDir, lettersDir) => {
+  const { job: j } = repo.upsert(job);
+  const cv = writeCv(cvDir, j);
+  const older = writeCv(lettersDir, j, new Date('2026-12-01T10:00:00Z'), '%PDF letter old');
+  const newer = writeCv(lettersDir, j, new Date('2026-12-05T10:00:00Z'), '%PDF letter new');
+  const body = await (await fetch(`${base}/api/jobs/${j.id}`)).json();
+  const url = (f: string) => `/api/letters/${encodeURIComponent(f)}`;
+  assert.deepEqual(body.letters, [
+    { file: newer, at: '2026-12-05T10:00:00.000Z', url: url(newer), textUrl: `${url(newer)}/text` },
+    { file: older, at: '2026-12-01T10:00:00.000Z', url: url(older), textUrl: `${url(older)}/text` },
+  ]);
+  assert.deepEqual(body.cvs.map((c: { file: string }) => c.file), [cv]);
+  assert.equal(await (await fetch(`${base}/api/jobs/${j.id}/cv`)).text(), '%PDF-1.4 test');
+  const list = await (await fetch(`${base}/api/jobs`)).json();
+  assert.equal(list[0].hasCv, true);
+}));
+
+test('GET /api/letters/:file serves a cover letter by name and nothing else', () => withServer(async (base, repo, cvDir, _dataDir, lettersDir) => {
+  const { job: j } = repo.upsert({ ...job, company: 'شركة النور' });
+  const name = writeCv(lettersDir, j, undefined, '%PDF letter');
+  const cv = writeCv(cvDir, j, new Date('2026-12-02T10:00:00Z')); // another time, so its name isn't the letter's
+  const res = await fetch(`${base}/api/letters/${encodeURIComponent(name)}`);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'application/pdf');
+  assert.equal(await res.text(), '%PDF letter');
+  for (const bad of ['nope.pdf', encodeURIComponent(cv), encodeURIComponent(`../${basename(cvDir)}/${cv}`), '..%5Cx.pdf',
+    encodeURIComponent(name.replace(/\.pdf$/, '.md'))]) {
+    const r = await fetch(`${base}/api/letters/${bad}`);
+    assert.equal(r.status, 404, bad);
+    assert.match(r.headers.get('content-type') ?? '', /json/, bad);
+  }
+}));
+
+test('GET /api/letters/:file/text returns the letter\'s markdown, if it is still there', () => withServer(async (base, repo, _cvDir, _dataDir, lettersDir) => {
+  const { job: j } = repo.upsert(job);
+  const name = writeCv(lettersDir, j);
+  const textUrl = `${base}/api/letters/${encodeURIComponent(name)}/text`;
+  assert.equal((await fetch(textUrl)).status, 404); // no .md next to the PDF
+  writeFileSync(join(lettersDir, name.replace(/\.pdf$/, '.md')), 'Dear Hiring Team,\n\nمرحبا');
+  const res = await fetch(textUrl);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'text/plain; charset=utf-8');
+  assert.equal(await res.text(), 'Dear Hiring Team,\n\nمرحبا');
+  assert.equal((await fetch(`${base}/api/letters/nope.pdf/text`)).status, 404);
 }));
 
 test('the dashboard\'s own origin may write; other sites may not', () => withServer(async (base, repo) => {

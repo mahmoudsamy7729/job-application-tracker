@@ -49,7 +49,7 @@ export type Rating = {
 };
 export type RatingInput = Omit<Rating, 'ratedAt' | 'cvTips'> & { cvTips?: string };
 
-export type EventType = 'status_change' | 'note' | 'email' | 'cv';
+export type EventType = 'status_change' | 'note' | 'email' | 'cv' | 'cover_letter';
 export type JobEvent = { id: number; jobId: number; at: string; type: EventType; text: string };
 export type JobFilter = { status?: DisplayStatus; company?: string; search?: string };
 
@@ -282,10 +282,13 @@ type JobRow = {
 };
 type EventRow = { id: number; job_id: number; at: string; type: EventType; text: string };
 
+// The last event is the last real activity: saving the user's own CV or cover letter doesn't count, so it
+// never moves the ghosted / follow-up clock or the list's "last update".
 const SELECT_JOB = `
   SELECT j.*, le.at AS last_event_at, le.type AS last_event_type, le.text AS last_event_text
   FROM jobs j
-  LEFT JOIN events le ON le.id = (SELECT e.id FROM events e WHERE e.job_id = j.id ORDER BY e.at DESC, e.id DESC LIMIT 1)`;
+  LEFT JOIN events le ON le.id = (SELECT e.id FROM events e WHERE e.job_id = j.id AND e.type NOT IN ('cv', 'cover_letter')
+    ORDER BY e.at DESC, e.id DESC LIMIT 1)`;
 
 export function createJobsRepo(db: DatabaseSync, clock: () => Date = () => new Date()): JobsRepo {
   const nowIso = () => clock().toISOString();

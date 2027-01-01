@@ -77,6 +77,8 @@ test('event summaries', () => {
   assert.deepEqual(eventSummary({ at, type: 'note', text: 'Called Sara' }), { title: 'Note', detail: 'Called Sara', tone: 'note' });
   assert.deepEqual(eventSummary({ at, type: 'email', text: 'Interview invite' }), { title: 'Interview invite', detail: 'From email', tone: 'email' });
   assert.deepEqual(eventSummary({ at, type: 'cv', text: '1-acme-dev.pdf' }), { title: 'Tailored CV saved', detail: '1-acme-dev.pdf', tone: 'cv' });
+  assert.deepEqual(eventSummary({ at, type: 'cover_letter', text: '1-acme-dev.pdf' }),
+    { title: 'Cover letter saved', detail: '1-acme-dev.pdf', tone: 'cv' });
 });
 
 test('last update falls back to how the job was added', () => {

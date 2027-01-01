@@ -1,6 +1,6 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { type JobsRepo, NotFoundError, ValidationError } from './jobs.ts';
 import { isStatus } from './status.ts';
@@ -9,8 +9,9 @@ import { COUNTRIES } from './countries.ts';
 import { SITES } from './sites.ts';
 import { CV_PDF_MAX, CV_PDF_NAME, listTailoredCvs, storeBaseCvPdf } from './cv.ts';
 import type { LinkedinStore } from './linkedin.ts';
+import { listCoverLetters } from './letter.ts';
 
-export type AppDeps = { repo: JobsRepo; cvDir: string; dataDir: string; linkedin: LinkedinStore };
+export type AppDeps = { repo: JobsRepo; cvDir: string; dataDir: string; lettersDir: string; linkedin: LinkedinStore };
 
 export { CV_PDF_NAME };
 
@@ -92,13 +93,15 @@ export function createApp(deps: AppDeps): express.Express {
     for (const c of listTailoredCvs(deps.cvDir)) if (!byId.has(c.jobId)) byId.set(c.jobId, c.file);
     return byId;
   }
-  /** Send one tailored PDF from cvDir, or a JSON 404. `root` keeps the dot-file check to the file name. */
-  const sendCv = (res: Response, file: string | undefined, missing: string) => {
+  /** The dashboard links of a cover letter: its PDF and its text. */
+  const letterUrl = (file: string) => `/api/letters/${encodeURIComponent(file)}`;
+  /** Send one PDF from `root` (the CV or letters folder), or a JSON 404. `root` keeps the dot-file check to the file name. */
+  const sendPdf = (res: Response, root: string, file: string | undefined, missing: string) => {
     if (!file) {
       res.status(404).json({ error: missing });
       return;
     }
-    res.sendFile(file, { root: deps.cvDir, headers: { 'Content-Type': 'application/pdf', 'Cache-Control': 'no-store' } }, (err) => {
+    res.sendFile(file, { root, headers: { 'Content-Type': 'application/pdf', 'Cache-Control': 'no-store' } }, (err) => {
       if (err && !res.headersSent) res.status(404).json({ error: missing });
     });
   };
@@ -170,7 +173,9 @@ export function createApp(deps: AppDeps): express.Express {
     const job = id === undefined ? undefined : deps.repo.get(id);
     if (!job) return notFound(res);
     const cvs = listTailoredCvs(deps.cvDir).filter((c) => c.jobId === job.id).map((c) => ({ file: c.file, at: c.at, url: cvUrl(c.file) }));
-    res.json({ ...job, hasCv: cvs.length > 0, cvs });
+    const letters = listCoverLetters(deps.lettersDir).filter((l) => l.jobId === job.id)
+      .map((l) => ({ file: l.file, at: l.at, url: letterUrl(l.file), textUrl: `${letterUrl(l.file)}/text` }));
+    res.json({ ...job, hasCv: cvs.length > 0, cvs, letters });
   });
 
   app.post('/api/jobs/:id/status', (req, res) => {
@@ -214,13 +219,35 @@ export function createApp(deps: AppDeps): express.Express {
     const id = parseId(req.params.id);
     const job = id === undefined ? undefined : deps.repo.get(id);
     if (!job) return notFound(res);
-    sendCv(res, newestCvs().get(job.id), 'no tailored CV for this job yet');
+    sendPdf(res, deps.cvDir, newestCvs().get(job.id), 'no tailored CV for this job yet');
   });
 
   // One tailored CV by file name: only a name the folder listing has, so nothing outside cvDir can be asked for.
   app.get('/api/cvs/:file', (req, res) => {
     const known = listTailoredCvs(deps.cvDir).find((c) => c.file === req.params.file);
-    sendCv(res, known?.file, 'no such CV');
+    sendPdf(res, deps.cvDir, known?.file, 'no such CV');
+  });
+
+  // Cover letters, like CVs: only names the letters folder listing has.
+  const knownLetter = (file: string) => listCoverLetters(deps.lettersDir).find((l) => l.file === file)?.file;
+  app.get('/api/letters/:file', (req, res) => {
+    sendPdf(res, deps.lettersDir, knownLetter(req.params.file), 'no such cover letter');
+  });
+
+  // A cover letter's text (the markdown saved next to its PDF), for the dashboard's Copy text button.
+  app.get('/api/letters/:file/text', (req, res) => {
+    const file = knownLetter(req.params.file);
+    let text: string | undefined;
+    if (file) {
+      try {
+        text = readFileSync(join(deps.lettersDir, file.replace(/\.pdf$/, '.md')), 'utf8');
+      } catch { /* the .md is gone: 404 below */ }
+    }
+    if (text === undefined) {
+      res.status(404).json({ error: 'no text for this cover letter' });
+      return;
+    }
+    res.set('Cache-Control', 'no-store').type('text/plain; charset=utf-8').send(text);
   });
 
   // Search settings: which countries the job-search skill looks in, and whether the user needs a visa in each.

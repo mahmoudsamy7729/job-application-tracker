@@ -584,3 +584,23 @@ test('Dice searches only the United States', () => {
   assert.deepEqual(dice?.countries, ['US']);
   assert.deepEqual(dice?.notCovered, ['CA']);
 });
+
+test('saving a CV or cover letter is not activity: it keeps the ghosted clock and last update', () => {
+  const { repo, advance } = setup();
+  const { job } = repo.upsert(acme); // applied now
+  advance(1);
+  const note = repo.addEvent(job.id, 'note', 'Recruiter call booked');
+  advance(25);
+  repo.addEvent(job.id, 'cv', '1-acme-backend-engineer-20261227-100000.pdf');
+  repo.addEvent(job.id, 'cover_letter', '1-acme-backend-engineer-20261227-100000.pdf');
+  let j = repo.get(job.id)!;
+  assert.equal(j.lastActivityAt, note.at);
+  assert.equal(j.lastEvent?.type, 'note');
+  assert.equal(j.displayStatus, 'ghosted');
+  assert.equal(j.events.length, 3); // still in the timeline
+  advance(1);
+  const later = repo.addEvent(job.id, 'note', 'Followed up');
+  j = repo.get(job.id)!;
+  assert.equal(j.lastActivityAt, later.at);
+  assert.equal(j.displayStatus, 'applied');
+});

@@ -2,7 +2,7 @@
 
 /** @typedef {'saved'|'applied'|'assessment'|'interview'|'offer'|'rejected'|'withdrawn'} Status */
 /** @typedef {Status | 'ghosted'} DisplayStatus */
-/** @typedef {'status_change'|'note'|'email'|'cv'} EventType */
+/** @typedef {'status_change'|'note'|'email'|'cv'|'cover_letter'} EventType */
 /** @typedef {{ at: string, type: EventType, text: string }} EventLike */
 /** @typedef {{ id: number, jobId: number } & EventLike} JobEvent */
 /**
@@ -136,6 +136,8 @@ export function eventSummary(e) {
       return { title: e.text, detail: 'From email', tone: 'email' };
     case 'cv':
       return { title: 'Tailored CV saved', detail: e.text, tone: 'cv' };
+    case 'cover_letter':
+      return { title: 'Cover letter saved', detail: e.text, tone: 'cv' };
     default:
       return { title: e.text, detail: '', tone: 'note' };
   }

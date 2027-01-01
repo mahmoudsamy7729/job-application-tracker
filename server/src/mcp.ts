@@ -6,6 +6,7 @@ import { type AppDeps, CV_PDF_NAME, setupStatus } from './http.ts';
 import { DECISIONS, type Job } from './jobs.ts';
 import { matchJobsForEmail } from './match.ts';
 import { CV_PDF_MAX, saveTailoredCv, storeBaseCvPdf } from './cv.ts';
+import { saveCoverLetter } from './letter.ts';
 import { STATUSES } from './status.ts';
 import { COUNTRIES } from './countries.ts';
 import { SITES, siteCovers } from './sites.ts';
@@ -37,7 +38,7 @@ const FILL_PROFILE = 'The job-search profile is empty. From the base CV, infer e
   + `with them; then tell the user what you filled and that they can change it in the dashboard (Settings: ${SETTINGS_URL}).`;
 const PICK_COUNTRIES = `No target countries are selected. Ask the user to pick them in the dashboard: Settings → Target countries (${SETTINGS_URL}).`;
 
-export function createMcpServer({ repo, cvDir, dataDir, linkedin }: AppDeps): McpServer {
+export function createMcpServer({ repo, cvDir, dataDir, lettersDir, linkedin }: AppDeps): McpServer {
   const server = new McpServer({ name: 'my-tracker', version: '0.1.0' });
   const id = z.number().int().positive().describe('Job id from list_jobs');
 
@@ -328,6 +329,14 @@ export function createMcpServer({ repo, cvDir, dataDir, linkedin }: AppDeps): Mc
     description: 'Save a CV tailored to this job: the full CV in markdown, based on get_base_cv. Keep every fact true; reorder, reword and emphasise to match the job description. Produces a PDF; returns its path to give the user. Each call keeps a new version (older ones stay) and never changes the base CV; the user opens them from the job page in the dashboard (http://127.0.0.1:4177/#/job/<id>).',
     inputSchema: { id, markdown: z.string().min(1) },
   }, guard(({ id, markdown }) => saveTailoredCv(repo, cvDir, id, markdown)));
+
+  server.registerTool('save_cover_letter', {
+    description: 'Save a cover letter for this job: the full letter in markdown (name and contact lines, date, greeting, '
+      + 'paragraphs, sign-off; single newlines stay line breaks). Keep every fact true to the CV. Refused while it still '
+      + 'holds a [ ] placeholder. Produces a PDF; returns its path to give the user. Each call keeps a new version and never '
+      + 'touches the tailored CVs; the user opens it, or copies its text, from the job page (http://127.0.0.1:4177/#/job/<id>).',
+    inputSchema: { id, markdown: z.string().min(1) },
+  }, guard(({ id, markdown }) => saveCoverLetter(repo, lettersDir, id, markdown)));
 
   return server;
 }

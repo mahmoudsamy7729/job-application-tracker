@@ -102,6 +102,11 @@ test('renderCvHtml leaves a bare domain without a path unlinked', () => {
   assert.match(html, /at lvxlaw.com, see <a href="https:\/\/github.com\/me">github.com\/me<\/a>\./);
 });
 
+test('renderCvHtml does not take a technology name before a slash for a link', () => {
+  const html = renderCvHtml('## About\nNext.js/TypeScript, (Next.js/React), node.js/Express and ASP.NET/C#, see github.com/me/next.js and docs.js.org/a.');
+  assert.deepEqual([...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), ['https://github.com/me/next.js', 'https://docs.js.org/a']);
+});
+
 test('saveTailoredCv writes md + pdf and logs event', { skip: edgeMissing && 'Microsoft Edge not found' }, async () => {
   const dir = join(mkdtempSync(join(tmpdir(), 'my cvs ')), 'سيرة');
   const repo = createJobsRepo(openDb(':memory:'));
