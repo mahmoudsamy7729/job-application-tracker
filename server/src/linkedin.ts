@@ -147,15 +147,16 @@ export function createLinkedinStore(db: DatabaseSync, repo: JobsRepo, clock: () 
         (id, run_id, country, keyword, title, company, location, posted, notes, skip, collected_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
       const update = db.prepare('UPDATE linkedin_candidates SET run_id = ?, country = ?, keyword = ?, skip = ?, collected_at = ? WHERE id = ?');
+      const at = now(); // one time for the whole page, so its cards keep their order
       let stored = 0;
       const done = new Set<string>(); // the same card twice on one page
       for (const c of cards) {
         if (seen.has(c.id) || done.has(c.id)) continue;
         done.add(c.id);
         const skip = skipped[c.id] ?? '';
-        if (known.has(c.id)) update.run(run.id, String(input.country), String(input.title), skip, now(), c.id);
+        if (known.has(c.id)) update.run(run.id, String(input.country), String(input.title), skip, at, c.id);
         else {
-          insert.run(c.id, run.id, String(input.country), String(input.title), c.title, c.company, c.location, c.posted, c.notes, skip, now());
+          insert.run(c.id, run.id, String(input.country), String(input.title), c.title, c.company, c.location, c.posted, c.notes, skip, at);
           stored++;
         }
       }
